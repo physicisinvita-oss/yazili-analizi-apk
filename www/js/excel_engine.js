@@ -830,11 +830,13 @@ function buildWorksheetXml({ rows, colWidths = [], merges = [], landscape = true
   const orient = landscape ? 'landscape' : 'portrait';
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
   <sheetViews><sheetView workbookViewId="0"/></sheetViews>
   <sheetFormatPr defaultRowHeight="20"/>
   ${colsXml}
   <sheetData>${rowsXml}</sheetData>
   ${mergesXml}
+  <pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>
   <pageSetup orientation="${orient}" paperSize="9" fitToWidth="1" fitToHeight="0"/>
 </worksheet>`;
 }
@@ -1153,6 +1155,40 @@ export function generateMebAnalysisXlsx(exam, students, sectionFilter = 'ALL') {
       { v: stats.weakQuestions.length > 0 ? `${stats.weakQuestions.length} soruda telafi gerekli` : 'Tüm kazanımlar yeterli', s: stats.weakQuestions.length > 0 ? 7 : 6 },
     ],
   });
+
+  // En Zor / En Kolay Soru ve Telafi Özeti (Zümre Raporu için)
+  if (stats.gradedCount > 0 && stats.questionStats.length > 0) {
+    const sortedByRate = [...stats.questionStats].sort((a, b) => a.successRate - b.successRate);
+    const hardest = sortedByRate[0];
+    const easiest = sortedByRate[sortedByRate.length - 1];
+    const summaryStart = s2Rows.length + 2;
+    s2Rows.push({ height: 10, cells: [] });
+    s2Rows.push({
+      height: 22,
+      cells: [
+        { v: 'En Zor Soru:', s: 2 },
+        {
+          v: `${hardest.label} (%${hardest.successRate.toFixed(1)})${hardest.outcome ? ` — ${hardest.outcome}` : ''}`,
+          s: hardest.successRate < warnThr ? 7 : 4,
+        },
+        { v: '', s: 4 }, { v: '', s: 4 }, { v: '', s: 4 }, { v: '', s: 4 }, { v: '', s: 4 }, { v: '', s: 4 }, { v: '', s: 4 },
+      ],
+    });
+    s2Merges.push(`B${summaryStart}:I${summaryStart}`);
+
+    s2Rows.push({
+      height: 22,
+      cells: [
+        { v: 'En Başarılı:', s: 2 },
+        {
+          v: `${easiest.label} (%${easiest.successRate.toFixed(1)})${easiest.outcome ? ` — ${easiest.outcome}` : ''}`,
+          s: 6,
+        },
+        { v: '', s: 6 }, { v: '', s: 6 }, { v: '', s: 6 }, { v: '', s: 6 }, { v: '', s: 6 }, { v: '', s: 6 }, { v: '', s: 6 },
+      ],
+    });
+    s2Merges.push(`B${summaryStart + 1}:I${summaryStart + 1}`);
+  }
 
   sheets.push({
     name: s2Name,

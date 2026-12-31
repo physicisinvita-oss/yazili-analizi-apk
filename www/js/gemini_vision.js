@@ -1,7 +1,8 @@
 /**
  * Gemini Vision API & Vertex AI Express Mode (`AQ.`) — Çift Uç Noktalı Okuyucu.
- * - Hem Google AI Studio (`generativelanguage.googleapis.com`, AIza... veya yeni AQ...)
- *   hem de Vertex AI Express Mode (`aiplatform.googleapis.com`, AQ...) anahtarlarını otomatik tanır.
+ * - Google AI Studio (`generativelanguage.googleapis.com`, AIza...) ve Vertex AI Express (`AQ.`) desteği.
+ * - Ücretsiz katman dakikalık hız sınırında (HTTP 429) otomatik geri sayımlı bekleme ve yeniden deneme.
+ * - İsteğe bağlı KVKK Gizlilik Modu (yalnızca Öğrenci No + puanlar okunur, ad-soyad gönderilmez).
  * - Seçili model 404 verirse aktif çalışan modele otomatik geçiş yapar.
  */
 
@@ -10,7 +11,7 @@ import { extractBase64Payload } from './image_processor.js';
 export const GEMINI_MODELS = [
   { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Önerilen — Hızlı & Doğru)' },
   { id: 'gemini-flash-latest', label: 'Gemini Flash (En Güncel — AI Studio)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Ekonomik)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Yüksek Kota / Ekonomik)' },
   { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (En Zor El Yazısı)' },
 ];
 
@@ -55,6 +56,50 @@ function isSuitableVisionModel(modelObj) {
   return !blocked.some((b) => id.includes(b));
 }
 
+/**
+ * HTTP 429 yanıt gövdesinden Google'ın önerdiği bekleme süresini (saniye) çıkarır.
+ */
+export function parseRetryDelaySeconds(bodyText, attemptIndex = 0) {
+  const defaults = [8, 15, 25];
+  const fallback = defaults[Math.min(attemptIndex, defaults.length - 1)];
+  try {
+    const parsed = JSON.parse(bodyText);
+    const details = parsed?.error?.details;
+    if (Array.isArray(details)) {
+      for (const d of details) {
+        if (d?.retryDelay) {
+          const m = String(d.retryDelay).match(/(\d+(?:\.\d+)?)/);
+          if (m) return Math.max(4, Math.min(45, Math.ceil(parseFloat(m[1]))));
+        }
+      }
+    }
+    const msg = parsed?.error?.message || '';
+    const mm = msg.match(/retry in\s+(\d+(?:\.\d+)?)\s*s/i);
+    if (mm) return Math.max(4, Math.min(45, Math.ceil(parseFloat(mm[1]))));
+  } catch {
+    // Varsayılan bekleme süresi
+  }
+  return fallback;
+}
+
+function sleepWithAbort(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('İşlem kullanıcı tarafından durduruldu.'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('İşlem kullanıcı tarafından durduruldu.'));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 function friendlyGeminiError(status, bodyText, modelId = '') {
   let apiMsg = '';
   try {
@@ -74,7 +119,7 @@ function friendlyGeminiError(status, bodyText, modelId = '') {
     return `"${modelId || 'Seçili'}" modeli bu anahtarda bulunamadı${detail}`;
   }
   if (status === 429) {
-    return `API dakika/kota sınırına ulaşıldı. Birkaç saniye bekleyip tekrar deneyin${detail}`;
+    return `Ücretsiz kota/hız sınırına ulaşıldı. Biraz bekleyip tekrar deneyin veya Flash-Lite modelini seçin${detail}`;
   }
   if (status >= 500) {
     return 'Google sunucusu geçici olarak yanıt vermedi. Tekrar deneyin.';
@@ -82,10 +127,6 @@ function friendlyGeminiError(status, bodyText, modelId = '') {
   return `Google API hatası (${status})${detail}`;
 }
 
-/**
- * Doğrudan tarayıcıdan istek atar; Vertex AI Express'te tarayıcı CORS engeli çıkarsa
- * Mac yerel sunucusundaki `./api/vertex-proxy` üzerinden otomatik tünel açar.
- */
 async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback = false }) {
   try {
     const resp = await fetch(targetUrl, {
@@ -97,7 +138,7 @@ async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback
     const rawText = await resp.text();
     return { ok: resp.ok, status: resp.status, rawText, viaProxy: false };
   } catch (err) {
-    if (err.name === 'AbortError') throw new Error('İstek iptal edildi.');
+    if (err.name === 'AbortError') throw new Error('İşlem kullanıcı tarafından durduruldu.');
     if (useLocalProxyFallback && typeof window !== 'undefined') {
       try {
         const proxyResp = await fetch('./api/vertex-proxy', {
@@ -112,7 +153,7 @@ async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback
         // Proxy yoksa aşağıdaki genel ağ hatasını fırlat
       }
     }
-    throw new Error('İnternet bağlantısı kurulamadı veya tarayıcı CORS engeline takıldı.');
+    throw new Error('İnternet bağlantısı kurulamadı. Fotoğraf çevrimdışı kuyruğa alınabilir.');
   }
 }
 
@@ -128,9 +169,6 @@ async function callGenerateContent({ apiKey, modelId, provider = 'ai_studio', pa
   });
 }
 
-/**
- * Google AI Studio canlı modellerini çeker; AQ. Vertex Express anahtarı ise Vertex model listesini döner.
- */
 export async function fetchAvailableGeminiModels(apiKey) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) {
@@ -147,7 +185,6 @@ export async function fetchAvailableGeminiModels(apiKey) {
 
   const rawText = await resp.text();
   if (!resp.ok) {
-    // AQ. anahtarı AI Studio models listesinde yetkisiz/400/403 verirse Vertex AI Express olabilir!
     if (cleanKey.startsWith('AQ.') && [400, 401, 403, 404].includes(resp.status)) {
       return { provider: 'vertex_express', models: VERTEX_CANDIDATE_MODELS };
     }
@@ -182,19 +219,31 @@ export async function fetchAvailableGeminiModels(apiKey) {
   return { provider: 'ai_studio', models: unique };
 }
 
-function buildExamReadPrompt(exam, rosterHintList = []) {
+function buildExamReadPrompt(exam, rosterHintList = [], privacyNoNames = false) {
   const questions = exam.questions || [];
   const qDesc = questions.map((q) => `${q.label} (max ${q.maxScore})`).join(', ');
   const totalMax = questions.reduce((a, q) => a + (Number(q.maxScore) || 0), 0);
 
   let rosterBlock = '';
   if (rosterHintList.length > 0) {
-    const compact = rosterHintList
-      .slice(0, 120)
-      .map((s) => `${s.studentNo}: ${s.fullName}${s.section ? ` (${s.section})` : ''}`)
-      .join('\n');
-    rosterBlock = `\n\nREFERANS SINIF LİSTESİ (Öğrenci el yazısını doğru eşleştirmek için kullan):\n${compact}`;
+    if (privacyNoNames) {
+      // KVKK gizlilik modu: yalnızca okul numaraları verilir, öğrenci ad-soyadı gönderilmez!
+      const nums = rosterHintList.slice(0, 160).map((s) => s.studentNo).filter(Boolean).join(', ');
+      if (nums) {
+        rosterBlock = `\n\nGEÇERLİ ÖĞRENCİ NUMARALARI (Sadece numara eşleştirmesi için): ${nums}`;
+      }
+    } else {
+      const compact = rosterHintList
+        .slice(0, 120)
+        .map((s) => `${s.studentNo}: ${s.fullName}${s.section ? ` (${s.section})` : ''}`)
+        .join('\n');
+      rosterBlock = `\n\nREFERANS SINIF LİSTESİ (Öğrenci el yazısını doğru eşleştirmek için kullan):\n${compact}`;
+    }
   }
+
+  const nameRule = privacyNoNames
+    ? '7. GİZLİLİK MODU AKTİF: "adi_soyadi" alanını boş ("") bırak; YALNIZCA "ogrenci_no" ve "sinif_sube" alanlarını oku ve eşleşen okul numarasını "eslesen_no" alanına yaz.'
+    : '7. Öğrencinin el yazısı "ogrenci_no", "adi_soyadi", "sinif_sube" alanlarını oku. Referans sınıf listesi verildiyse eşleşen öğrencinin okul numarasını "eslesen_no" alanına yaz (emin değilsen boş bırak).';
 
   return `Sen bir Türk lise/ortaokul yazılı sınav kağıdı puan okuma uzmanısın.
 Fotoğrafta yazılı kağıdının üst kısmındaki öğrenci bilgileri (Adı ve Soyadı, Sınıfı/Şubesi, Öğrenci Numarası) ve "ÖĞRETMEN PUAN ÇİZELGESİ" tablosu bulunuyor.
@@ -210,7 +259,7 @@ KESİN OKUMA KURALLARI:
 4. Öğretmen bir rakamın üzerini çizip yanına/üstüne yeni puan yazdıysa YALNIZCA son geçerli düzeltilmiş puanı oku ve "duzeltme_var": true yap.
 5. "TOPLAM" kutusu öğretmence elle doldurulmuşsa "toplam_yazili_mi": true yap ve kutuda YAZAN sayıyı aynen "toplam_metin" alanına yaz (kendin toplama yapma, kağıtta ne yazıyorsa onu oku ki sistem toplama hatasını yakalayabilsin!).
 6. "TOPLAM" kutusu tamamen BOŞ bırakılmışsa "toplam_yazili_mi": false ve "toplam_metin": "" yap.
-7. Öğrencinin el yazısı "ogrenci_no", "adi_soyadi", "sinif_sube" alanlarını oku. Referans sınıf listesi verildiyse eşleşen öğrencinin okul numarasını "eslesen_no" alanına yaz (emin değilsen boş bırak).
+${nameRule}
 8. Tüm kutular net ve tereddütsüz okunduysa "guven": "yuksek"; bir-iki rakam hafif belirsizse "orta"; bulanık/kesik/çok karışıksa "dusuk" ver.${rosterBlock}`;
 }
 
@@ -218,7 +267,7 @@ const READ_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
     ogrenci_no: { type: 'STRING', description: 'Kağıtta yazılı öğrenci numarası (sadece rakamlar, yoksa boş)' },
-    adi_soyadi: { type: 'STRING', description: 'Kağıtta yazılı öğrencinin adı ve soyadı' },
+    adi_soyadi: { type: 'STRING', description: 'Kağıtta yazılı öğrencinin adı ve soyadı (gizlilik modunda boş)' },
     sinif_sube: { type: 'STRING', description: 'Kağıtta yazılı sınıf/şube (ör. 9-A)' },
     eslesen_no: { type: 'STRING', description: 'Referans listeden eşleşen öğrenci numarası (emin değilse boş)' },
     soru_puanlari: {
@@ -253,6 +302,9 @@ export async function readExamSheetWithGemini({
   imageDataUrl,
   exam,
   rosterHintList = [],
+  privacyNoNames = false,
+  maxRateLimitRetries = 3,
+  onRetryWait,
   signal,
   onModelResolved,
 }) {
@@ -270,7 +322,7 @@ export async function readExamSheetWithGemini({
   }
 
   const { mimeType, base64 } = extractBase64Payload(imageDataUrl);
-  const prompt = buildExamReadPrompt(exam, rosterHintList);
+  const prompt = buildExamReadPrompt(exam, rosterHintList, privacyNoNames);
 
   const payload = {
     contents: [
@@ -289,15 +341,31 @@ export async function readExamSheetWithGemini({
     },
   };
 
-  let res = await callGenerateContent({
-    apiKey: cleanKey,
-    modelId: activeModel,
-    provider: activeProvider,
-    payload,
-    signal,
-  });
+  let res;
+  for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
+    res = await callGenerateContent({
+      apiKey: cleanKey,
+      modelId: activeModel,
+      provider: activeProvider,
+      payload,
+      signal,
+    });
 
-  // İlk uç nokta 400/401/403/404 verirse diğer uç noktayı (AI Studio <-> Vertex Express) otomatik dene!
+    // HTTP 429 (Dakikalık ücretsiz hız sınırı) -> Geri sayımla otomatik bekle ve tekrar dene!
+    if (res.status === 429 && attempt < maxRateLimitRetries) {
+      const waitSec = parseRetryDelaySeconds(res.rawText, attempt);
+      for (let rem = waitSec; rem > 0; rem--) {
+        if (typeof onRetryWait === 'function') {
+          onRetryWait(rem, attempt + 1, maxRateLimitRetries);
+        }
+        await sleepWithAbort(1000, signal);
+      }
+      continue;
+    }
+    break;
+  }
+
+  // İlk uç nokta 400/401/403/404 verirse diğer uç noktayı (AI Studio <-> Vertex Express) otomatik dene
   if (!res.ok && [400, 401, 403, 404].includes(res.status)) {
     const altProvider = activeProvider === 'vertex_express' ? 'ai_studio' : 'vertex_express';
     const altModel = altProvider === 'vertex_express' && activeModel === 'gemini-flash-latest'
@@ -378,7 +446,7 @@ export async function readExamSheetWithGemini({
 
   return {
     studentNo: String(parsed.ogrenci_no || '').trim(),
-    fullName: String(parsed.adi_soyadi || '').trim(),
+    fullName: privacyNoNames ? '' : String(parsed.adi_soyadi || '').trim(),
     section: String(parsed.sinif_sube || '').trim(),
     matchedNoHint: String(parsed.eslesen_no || '').trim(),
     rawScores: Array.isArray(parsed.soru_puanlari) ? parsed.soru_puanlari : [],
@@ -389,10 +457,6 @@ export async function readExamSheetWithGemini({
   };
 }
 
-/**
- * Hem AI Studio hem Vertex AI Express Mode (AQ.) uç noktalarını otomatik test eder
- * ve çalışan sağlayıcı + modeli döndürür.
- */
 export async function testGeminiConnection(apiKey, model = 'gemini-2.5-flash') {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) {
@@ -407,7 +471,6 @@ export async function testGeminiConnection(apiKey, model = 'gemini-2.5-flash') {
   const t0 = performance.now();
   const requestedModel = normalizeModelId(model);
 
-  // 1) AQ. ile başlıyorsa önce Vertex AI Express Mode dene (AI Studio da olabileceği için yedekli!)
   const tryOrder = cleanKey.startsWith('AQ.')
     ? ['vertex_express', 'ai_studio']
     : ['ai_studio', 'vertex_express'];
@@ -464,7 +527,6 @@ export async function testGeminiConnection(apiKey, model = 'gemini-2.5-flash') {
           };
         }
         lastErrorMsg = friendlyGeminiError(res.status, res.rawText, candModel);
-        // 401/403 ise bu provider'da diğer modelleri denemeye gerek yok
         if (res.status === 401 || res.status === 403) break;
       } catch (err) {
         lastErrorMsg = err.message;

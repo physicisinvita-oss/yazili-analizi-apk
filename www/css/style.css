@@ -110,6 +110,17 @@ html, body {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.86);
 }
+.topbar-progress-btn {
+  border: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.topbar-progress-btn:active { background: rgba(255, 255, 255, 0.28); }
 
 .dot-badge {
   display: inline-flex;
@@ -272,6 +283,31 @@ html, body {
   border: 0;
   border-radius: 6px;
   padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.last-scanned-strip {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(34, 197, 94, 0.16);
+  color: #dcfce7;
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.last-scanned-strip button {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 8px;
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
@@ -959,17 +995,55 @@ html, body {
 
 /* Onay & Düzeltme Modalı Detayları */
 .review-image-wrap {
+  position: relative;
   background: #0f172a;
   border-radius: 10px;
   overflow: hidden;
   margin-bottom: 10px;
   border: 1px solid var(--border);
+  cursor: zoom-in;
 }
 .review-image-wrap img {
   display: block;
   width: 100%;
   max-height: 185px;
   object-fit: contain;
+}
+.zoom-hint {
+  position: absolute;
+  bottom: 5px;
+  right: 7px;
+  background: rgba(2, 6, 23, 0.72);
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+.review-image-wrap.zoomed {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  border-radius: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 6, 23, 0.94);
+  cursor: zoom-out;
+  padding: 12px;
+}
+.review-image-wrap.zoomed img {
+  max-height: 92dvh;
+  max-width: 96vw;
+}
+.review-image-wrap.zoomed .zoom-hint {
+  top: 16px;
+  bottom: auto;
+  right: 16px;
+  font-size: 12px;
+  padding: 5px 10px;
 }
 
 .warning-list {
@@ -1063,10 +1137,28 @@ html, body {
   font-size: 21px;
   font-weight: 800;
   color: var(--text);
-  padding: 4px 0 0;
+  padding: 3px 0 2px;
   background: transparent;
 }
 .score-box input:focus { outline: none; }
+.score-quick-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 2px;
+}
+.score-quick-btn {
+  flex: 1;
+  border: 0;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.score-quick-btn:active { background: var(--primary-soft); color: var(--primary); }
 
 .review-total-bar {
   display: flex;

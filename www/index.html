@@ -30,7 +30,7 @@
           <h1 id="topbarExamTitle" class="topbar-title">Yazılı Puan Okuyucu</h1>
           <div id="topbarSub" class="topbar-sub">
             <span id="onlineBadge" class="dot-badge online">Çevrimiçi</span>
-            <span id="topbarProgress">0 / 0 okundu</span>
+            <button id="topbarProgress" class="topbar-progress-btn" type="button" title="Okunmayan öğrencileri gör">0 / 0 okundu</button>
           </div>
         </div>
       </div>
@@ -62,6 +62,7 @@
             </div>
           </div>
           <div id="scanAlertBanner" class="scan-alert hidden"></div>
+          <div id="lastScannedStrip" class="last-scanned-strip hidden"></div>
         </div>
 
         <!-- Canlı Kamera Çerçevesi -->
@@ -70,7 +71,7 @@
 
           <!-- Karartılmış Maske + Yeşil Puan Çizelgesi Kılavuz Çerçevesi -->
           <div id="cameraOverlay" class="camera-overlay">
-            <div class="guide-hint-top">Adı Soyadı, Öğrenci No ve Puan Çizelgesini çerçeveye hizalayın</div>
+            <div id="guideHintTop" class="guide-hint-top">Adı Soyadı, Öğrenci No ve Puan Çizelgesini çerçeveye hizalayın</div>
             <div id="guideFrame" class="guide-frame">
               <span class="corner tl"></span>
               <span class="corner tr"></span>
@@ -206,6 +207,9 @@
               </div>
             </div>
           </div>
+
+          <!-- Okunmamış Öğrenci Uyarısı (Excel öncesi) -->
+          <div id="analyticsPendingBanner" class="bulk-bar hidden mt-sm"></div>
 
           <!-- KPI Kartları -->
           <div id="kpiGrid" class="kpi-grid mt-sm"></div>
@@ -388,9 +392,10 @@
         <button id="btnCloseReview" class="close-btn" type="button" aria-label="Kapat">×</button>
       </div>
       <div class="modal-body">
-        <!-- Kırpılmış Kağıt Önizlemesi -->
-        <div id="reviewImageWrap" class="review-image-wrap hidden">
+        <!-- Kırpılmış Kağıt Önizlemesi (Dokun-Yakınlaştır) -->
+        <div id="reviewImageWrap" class="review-image-wrap hidden" title="Büyütmek için dokunun">
           <img id="reviewImage" alt="Okunan puan çizelgesi görüntüsü" />
+          <span class="zoom-hint">Yakınlaştırmak için dokunun</span>
         </div>
 
         <!-- Uyarılar / Bilgi Şeridi -->
@@ -453,9 +458,12 @@
       </div>
       <div class="modal-body">
         <div id="queueProgressWrap" class="queue-progress hidden">
-          <div class="row-between">
+          <div class="row-between gap-xs">
             <span id="queueProgressLabel">Okunuyor...</span>
-            <span id="queueProgressPct">0%</span>
+            <div class="row-inline gap-xs">
+              <span id="queueProgressPct">0%</span>
+              <button id="btnStopQueue" class="btn btn-danger-outline btn-xs" type="button">Durdur</button>
+            </div>
           </div>
           <div class="progress-track mt-xs"><div id="queueProgressBar" class="progress-fill"></div></div>
         </div>
@@ -551,15 +559,15 @@
           <label class="field">
             <span>Okuma Motoru (OCR)</span>
             <select id="selectOcrEngine" class="text-input">
-              <option value="auto">Otomatik (İnternet + Anahtar varsa Gemini, yoksa Cihaz İçi Çevrimdışı)</option>
-              <option value="local_only">Yalnızca Cihaz İçi Çevrimdışı (Android ML Kit / Mac Vision — API Anahtarsız)</option>
-              <option value="gemini">Yalnızca Gemini Vision API (İnternet Gerekli)</option>
+              <option value="gemini">Gemini Vision API (Önerilen — En Yüksek El Yazısı Doğruluğu)</option>
+              <option value="auto">Hibrit (İnternet + Anahtar varsa Gemini, yoksa Cihaz İçi Çevrimdışı)</option>
+              <option value="local_only">Yalnızca Cihaz İçi Çevrimdışı (Android ML Kit / Mac Vision)</option>
             </select>
           </label>
           <div id="macVisionStatusBadge" class="tiny-muted mt-xs"></div>
 
           <label class="field mt-sm">
-            <span>Gemini API Anahtarı (İsteğe Bağlı — Cihaz İçi APK/Mac'te Gerekmez)</span>
+            <span>Gemini API Anahtarı (Ücretsiz Google AI Studio — AIza...)</span>
             <div class="input-with-btn">
               <input id="inputApiKey" type="password" class="text-input" placeholder="AIzaSy... veya AQ...." autocomplete="off" />
               <button id="btnToggleKeyVis" class="btn btn-secondary btn-sm" type="button">Göster</button>
@@ -574,26 +582,31 @@
             </div>
           </label>
 
-          <div class="row-inline gap-xs mt-sm">
-            <button id="btnTestGemini" class="btn btn-secondary btn-sm" type="button">Bağlantıyı Test Et</button>
-            <span id="geminiTestResult" class="tiny-muted"></span>
+          <div class="row-inline wrap gap-xs mt-sm">
+            <button id="btnTestGemini" class="btn btn-primary btn-sm" type="button">Bağlantıyı Test Et</button>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">Ücretsiz Anahtar Al</a>
           </div>
+          <div id="geminiTestResult" class="tiny-muted mt-xs"></div>
 
           <details class="guide-details mt-sm">
-            <summary>Ücretsiz Gemini API Anahtarı Nasıl Alınır? (3 Adım)</summary>
+            <summary>Arkadaşınız / Zümreniz İçin 30 Saniyede Ücretsiz Kurulum (3 Adım)</summary>
             <ol class="guide-steps">
-              <li>Telefonunuzda veya bilgisayarınızda <strong>aistudio.google.com/apikey</strong> adresini açıp Google hesabınızla giriş yapın.</li>
-              <li><strong>"Create API key"</strong> butonuna dokunun ve üretilen <code>AIza...</code> anahtarını kopyalayın.</li>
-              <li>Yukarıdaki kutuya yapıştırıp <strong>"Bağlantıyı Test Et"</strong> butonuna basın.</li>
+              <li>Yukarıdaki <strong>"Ücretsiz Anahtar Al"</strong> butonuna dokunup kendi Gmail hesabınızla giriş yapın (kredi kartı gerekmez).</li>
+              <li><strong>"Create API key"</strong> butonuna basın ve <code>AIza...</code> ile başlayan anahtarı kopyalayın.</li>
+              <li>Yukarıdaki kutuya yapıştırıp <strong>"Bağlantıyı Test Et"</strong> butonuna basın. Her öğretmenin kendi ücretsiz kotası ve kendi verisi sadece kendi cihazında kalır.</li>
             </ol>
           </details>
         </div>
 
         <div class="settings-section mt-md">
-          <h4 class="sub-heading">Okuma &amp; Geri Bildirim Tercihleri</h4>
+          <h4 class="sub-heading">Okuma, Gizlilik &amp; Geri Bildirim</h4>
           <label class="check-row">
             <input id="setAutoSave" type="checkbox" />
             <span>Sağlama (S1+..+Sn = TOPLAM) ve öğrenci eşleşmesi %100 tutarsa otomatik kaydet</span>
+          </label>
+          <label class="check-row">
+            <input id="setPrivacyNoNames" type="checkbox" />
+            <span>KVKK Gizlilik Modu: Yapay zekâya öğrenci ad-soyadı gönderme (yalnızca Öğrenci No ile eşleştir)</span>
           </label>
           <label class="check-row">
             <input id="setRosterHint" type="checkbox" />

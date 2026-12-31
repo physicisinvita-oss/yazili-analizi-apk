@@ -25,7 +25,11 @@ npm run android:apk
 ```
 Üretilen APK: `android/app/build/outputs/apk/debug/app-debug.apk`
 
-> **Hibrit Kullanım İpucu:** Android APK çevrimdışı Google ML Kit ile her yerde ücretsiz ve internetsiz çalışır. Çok karmaşık/üstü çizilmiş el yazıları için isterseniz **Ayarlar** ekranından Gemini API anahtarı ekleyip **Otomatik** veya **Yalnızca Cihaz İçi Çevrimdışı** modları arasında tek dokunuşla geçiş yapabilirsiniz.
+> **Zümre / Arkadaş Paylaşımı (En Yüksek Doğruluk — Ücretsiz Gemini):**
+> - Uygulama varsayılan olarak en yüksek el yazısı doğruluğunu veren **Gemini Vision** motorunu kullanır; toplu okumada ücretsiz dakikalık kota (`429`) gelirse geri sayımla otomatik bekleyip kaldığı kağıttan devam eder.
+> - Arkadaşınız ücretsiz `@gmail.com` hesabıyla **https://aistudio.google.com/apikey** adresinden kredi kartı olmadan 30 saniyede kendi **`AIza...`** anahtarını alıp **Ayarlar** kutusuna yapıştırabilir.
+> - İsterseniz **Ayarlar → KVKK Gizlilik Modu** ile yapay zekâya öğrenci ad-soyadı göndermeden yalnızca **Öğrenci No + Puanlar** ile okuyabilirsiniz.
+> - İnternet olmadığında isteğe bağlı olarak **Ayarlar → Okuma Motoru** üzerinden cihaz içi çevrimdışı yedek (Android ML Kit / Mac Apple Vision) seçilebilir.
 
 ---
 

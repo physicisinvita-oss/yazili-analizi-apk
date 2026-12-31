@@ -130,10 +130,10 @@ if xlsx_bytes:
                     ok(f"{label} doğrulandı")
                 else:
                     fail(f"{label} bulunamadı")
-            if "COUNTIF(" in s2_txt and "Telafi Gerekli" in s2_txt:
-                ok("Sayfa 2 Soru Analizi COUNTIF ve Telafi Gerekli uyarısı doğrulandı")
+            if "COUNTIF(" in s2_txt and "Telafi Gerekli" in s2_txt and "En Zor Soru:" in s2_txt and 'fitToPage="1"' in s2_txt:
+                ok("Sayfa 2 Soru Analizi COUNTIF, En Zor/Başarılı özet ve A4 fitToPage doğrulandı")
             else:
-                fail("Sayfa 2 formül/uyarı eksik")
+                fail("Sayfa 2 formül/uyarı/fitToPage eksik")
             if "COUNTIFS(" in s3_txt:
                 ok("Sayfa 3 Not Dağılımı COUNTIFS formülü doğrulandı")
             else:

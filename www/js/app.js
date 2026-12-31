@@ -58,12 +58,13 @@ import {
 const SETTINGS_KEY = 'yazili_analiz_settings_v1';
 
 const DEFAULT_SETTINGS = {
-  ocrEngine: 'auto', // 'auto' | 'mac_vision' | 'gemini'
+  ocrEngine: 'gemini', // 'gemini' (önerilen) | 'auto' | 'local_only'
   apiKey: '',
   apiProvider: 'auto', // 'auto' | 'ai_studio' | 'vertex_express'
   model: 'gemini-2.5-flash',
   cachedModels: [],
   autoSave: true,
+  privacyNoNames: false,
   rosterHint: true,
   enhanceContrast: true,
   saveThumbnail: true,
@@ -93,6 +94,8 @@ const state = {
   localOcrEngine: '', // 'android_mlkit' | 'mac_vision' | ''
   localOcrLabel: '',
   isBusy: false,
+  lastGradedStudentId: null,
+  queueAbortController: null,
   // Modallar
   reviewContext: null,
   pendingReviewBatch: [],
@@ -418,6 +421,26 @@ function renderScanControls() {
     state.scanMode === 'queue' || engine === 'none'
       ? 'Seri Kuyruk Modu: Kağıtları hızla çekin, sonra tek tıkla okuyun'
       : `${getActiveEngineLabel(engine)} hazır — çizelgeyi hizalayıp yeşil tuşa basın`;
+
+  $('guideHintTop').textContent = state.settings.privacyNoNames
+    ? 'KVKK Gizlilik Modu: Sadece Öğrenci No ve Puan Çizelgesini çerçeveye alın'
+    : 'Adı Soyadı, Öğrenci No ve Puan Çizelgesini çerçeveye hizalayın';
+
+  // Son okunan öğrenci hızlı takip çubuğu
+  const lastEl = $('lastScannedStrip');
+  const lastSt = state.lastGradedStudentId
+    ? state.students.find((s) => s.id === state.lastGradedStudentId && (s.status === 'graded' || s.status === 'review'))
+    : null;
+  if (lastSt) {
+    lastEl.classList.remove('hidden');
+    lastEl.innerHTML = `
+      <span>✓ Son: <strong>${escapeHtml(lastSt.studentNo)} ${escapeHtml(lastSt.fullName)}</strong> (${lastSt.total} puan)</span>
+      <button type="button" id="btnEditLastScanned">Düzenle</button>
+    `;
+    $('btnEditLastScanned').addEventListener('click', () => openManualEditModal(lastSt.id));
+  } else {
+    lastEl.classList.add('hidden');
+  }
 }
 
 function flashGuide(kind) {
@@ -480,10 +503,14 @@ async function handleCapturedImage(captured, source = 'camera') {
     return;
   }
 
-  // Anında okuma (Mac Apple Vision veya Gemini Vision)
+  // Anında okuma (Gemini Vision veya cihaz içi OCR)
   setScanBusy(true, `${getActiveEngineLabel(engine)} el yazısını okuyor...`);
   try {
-    const outcome = await analyzeSingleImage(captured, state.scanSection, engine);
+    const outcome = await analyzeSingleImage(captured, state.scanSection, engine, {
+      onRetryWait: (sec, attempt, max) => {
+        setScanBusy(true, `Ücretsiz kota bekleniyor: ${sec} sn (Deneme ${attempt}/${max})...`);
+      },
+    });
     setScanBusy(false);
 
     if (outcome.evalResult.decision === 'auto_save' && outcome.matchResult.student) {
@@ -540,7 +567,7 @@ async function handleCapturedImage(captured, source = 'camera') {
   }
 }
 
-async function analyzeSingleImage(captured, sectionHint = 'ALL', engine = null) {
+async function analyzeSingleImage(captured, sectionHint = 'ALL', engine = null, options = {}) {
   const activeEngine = engine || resolveActiveOcrEngine();
   let geminiData;
 
@@ -564,6 +591,9 @@ async function analyzeSingleImage(captured, sectionHint = 'ALL', engine = null) 
       imageDataUrl: captured.imageDataUrl,
       exam: state.activeExam,
       rosterHintList: rosterForHint,
+      privacyNoNames: Boolean(state.settings.privacyNoNames),
+      onRetryWait: options.onRetryWait,
+      signal: options.signal,
       onModelResolved: (newModel, liveModels, newProvider) => {
         state.settings.model = newModel;
         if (newProvider) state.settings.apiProvider = newProvider;
@@ -671,6 +701,7 @@ async function commitGradedStudent({ student, scores, writtenTotal, ocrMeta, thu
   if (ocrMeta) student.ocrMeta = ocrMeta;
   if (thumbnail !== undefined && thumbnail !== null) student.thumbnail = thumbnail;
   await saveStudent(student);
+  state.lastGradedStudentId = student.id;
   state.students = await listStudentsByExam(state.activeExam.id);
   renderAll();
 }
@@ -860,20 +891,50 @@ function renderReviewScoreInputs() {
           <span>/${q.maxScore}</span>
         </div>
         <input type="number" inputmode="numeric" min="0" max="${q.maxScore}" value="${val}" data-sidx="${idx}" aria-label="${escapeHtml(q.label)} puanı" />
+        <div class="score-quick-row">
+          <button type="button" class="score-quick-btn" data-qset="${idx}:0">0</button>
+          <button type="button" class="score-quick-btn" data-qset="${idx}:${q.maxScore}">${q.maxScore}</button>
+        </div>
       </div>`;
     })
     .join('');
 
-  grid.querySelectorAll('input[data-sidx]').forEach((inp) => {
+  const inputs = Array.from(grid.querySelectorAll('input[data-sidx]'));
+  const applyScoreValue = (idx, numVal) => {
+    ctx.scores[idx] = Number.isNaN(numVal) ? 0 : numVal;
+    const maxQ = qList[idx]?.maxScore ?? 100;
+    const box = grid.querySelector(`.score-box[data-sbox="${idx}"]`);
+    if (box) box.classList.toggle('has-error', ctx.scores[idx] < 0 || ctx.scores[idx] > maxQ);
+    updateReviewTotalsUI();
+  };
+
+  inputs.forEach((inp, i) => {
     inp.addEventListener('focus', () => inp.select());
     inp.addEventListener('input', () => {
       const idx = Number(inp.dataset.sidx);
       const val = inp.value === '' ? 0 : parseInt(inp.value, 10);
-      ctx.scores[idx] = Number.isNaN(val) ? 0 : val;
-      const maxQ = qList[idx]?.maxScore ?? 100;
-      const box = inp.closest('.score-box');
-      if (box) box.classList.toggle('has-error', ctx.scores[idx] < 0 || ctx.scores[idx] > maxQ);
-      updateReviewTotalsUI();
+      applyScoreValue(idx, val);
+    });
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (i + 1 < inputs.length) {
+          inputs[i + 1].focus();
+        } else {
+          saveReviewModal();
+        }
+      }
+    });
+  });
+
+  grid.querySelectorAll('[data-qset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [idxStr, valStr] = btn.dataset.qset.split(':');
+      const idx = Number(idxStr);
+      const val = Number(valStr);
+      const inp = grid.querySelector(`input[data-sidx="${idx}"]`);
+      if (inp) inp.value = String(val);
+      applyScoreValue(idx, val);
     });
   });
 
@@ -923,6 +984,7 @@ function openManualEditModal(studentId) {
 }
 
 function closeReviewModal() {
+  $('reviewImageWrap').classList.remove('zoomed');
   $('reviewModal').classList.add('hidden');
   state.reviewContext = null;
   // Toplu kuyruk onayından bekleyen başka kart varsa sıradakini aç
@@ -1082,14 +1144,21 @@ async function processOfflineQueue() {
   const progBar = $('queueProgressBar');
   const progLabel = $('queueProgressLabel');
   const progPct = $('queueProgressPct');
+  const abortCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  state.queueAbortController = abortCtrl;
   progWrap.classList.remove('hidden');
   $('btnProcessQueue').disabled = true;
 
   let autoCount = 0;
   let errorCount = 0;
+  let stoppedByUser = false;
   const toReview = [];
 
   for (let i = 0; i < items.length; i++) {
+    if (abortCtrl?.signal?.aborted) {
+      stoppedByUser = true;
+      break;
+    }
     const item = items[i];
     const pct = Math.round(((i + 1) / items.length) * 100);
     progLabel.textContent = `${getActiveEngineLabel(engine)} okuyor: ${i + 1} / ${items.length}...`;
@@ -1100,7 +1169,13 @@ async function processOfflineQueue() {
       const outcome = await analyzeSingleImage(
         { imageDataUrl: item.imageDataUrl, thumbnailDataUrl: item.thumbnailDataUrl },
         item.sectionHint || state.scanSection,
-        engine
+        engine,
+        {
+          signal: abortCtrl?.signal,
+          onRetryWait: (sec, attempt, max) => {
+            progLabel.textContent = `Ücretsiz kota bekleniyor (${sec} sn) • Kağıt ${i + 1}/${items.length} (${attempt}/${max})`;
+          },
+        }
       );
 
       if (outcome.evalResult.decision === 'auto_save' && outcome.matchResult.student) {
@@ -1124,7 +1199,16 @@ async function processOfflineQueue() {
           queueItemId: item.id,
         });
       }
+
+      // Ücretsiz Gemini hız sınırına takılmamak için kağıtlar arasında yumuşak ritim (1.2 sn)
+      if (engine === 'gemini' && i + 1 < items.length && !abortCtrl?.signal?.aborted) {
+        await new Promise((r) => setTimeout(r, 1200));
+      }
     } catch (err) {
+      if (abortCtrl?.signal?.aborted) {
+        stoppedByUser = true;
+        break;
+      }
       errorCount++;
       item.status = 'error';
       item.errorMessage = err.message || 'Okuma hatası';
@@ -1132,12 +1216,14 @@ async function processOfflineQueue() {
     }
   }
 
+  state.queueAbortController = null;
   progWrap.classList.add('hidden');
   state.queue = await listQueueByExam(state.activeExam.id);
   renderScanControls();
   renderQueueModalList();
 
   const summaryParts = [];
+  if (stoppedByUser) summaryParts.push('Durduruldu');
   if (autoCount > 0) summaryParts.push(`${autoCount} otomatik kaydedildi`);
   if (toReview.length > 0) summaryParts.push(`${toReview.length} onay bekliyor`);
   if (errorCount > 0) summaryParts.push(`${errorCount} hata`);
@@ -1308,6 +1394,31 @@ function renderAnalytics() {
 
   $('analyticsSubtitle').textContent =
     `${state.activeExam.title} • ${state.analyticsSection === 'ALL' ? 'Tüm Şubeler' : state.analyticsSection}`;
+
+  // Excel indirmeden önce okunmamış / 'G' işaretlenmemiş öğrenci uyarısı
+  const pendBanner = $('analyticsPendingBanner');
+  if (stats.pendingCount > 0 && stats.gradedCount > 0) {
+    pendBanner.classList.remove('hidden');
+    pendBanner.innerHTML = `
+      <span>Dikkat: ${stats.pendingCount} öğrenci henüz okunmadı ve 'G' işaretlenmedi.</span>
+      <button type="button" class="btn btn-amber btn-xs" id="btnAnalyticsMarkG">Kalanları 'G' İşaretle</button>
+    `;
+    $('btnAnalyticsMarkG').addEventListener('click', async () => {
+      const targets = filtered.filter((s) => s.status === 'pending');
+      if (!confirm(`Henüz okunmayan ${targets.length} öğrenci "Girmedi (G)" olarak işaretlensin mi?`)) return;
+      targets.forEach((s) => {
+        s.status = 'absent';
+        s.scores = null;
+        s.total = null;
+      });
+      await bulkSaveStudents(targets);
+      state.students = await listStudentsByExam(state.activeExam.id);
+      renderAll();
+      showToast(`${targets.length} öğrenci 'G' işaretlendi — rapor hazır!`, 'ok');
+    });
+  } else {
+    pendBanner.classList.add('hidden');
+  }
 
   // KPI Grid
   $('kpiGrid').innerHTML = `
@@ -1838,18 +1949,18 @@ function populateModelSelect(models, selectedId) {
 }
 
 function openSettingsModal() {
-  const savedEngine = state.settings.ocrEngine === 'mac_vision' ? 'local_only' : (state.settings.ocrEngine || 'auto');
+  const savedEngine = state.settings.ocrEngine === 'mac_vision' ? 'local_only' : (state.settings.ocrEngine || 'gemini');
   $('selectOcrEngine').value = savedEngine;
   const mvBadge = $('macVisionStatusBadge');
   if (state.localOcrAvailable) {
-    mvBadge.textContent = `✓ ${state.localOcrLabel} — İnternet veya API anahtarı olmadan doğrudan okuyabilirsiniz.`;
-    mvBadge.style.color = '#166534';
+    mvBadge.textContent = `Yerel yedek algılandı: ${state.localOcrLabel}. En yüksek el yazısı doğruluğu için Gemini Vision önerilir.`;
+    mvBadge.style.color = '#475569';
   } else {
-    mvBadge.textContent = 'Cihaz içi yerel motor algılanmadı (Android APK veya Mac başlatıcıda otomatik açılır; webde Gemini API kullanılır).';
+    mvBadge.textContent = 'Google AI Studio ücretsiz API anahtarı (AIza...) ile en yüksek el yazısı doğruluğunu alırsınız.';
     mvBadge.style.color = '#64748b';
   }
 
-  populateModelSelect(state.settings.cachedModels, state.settings.model || 'gemini-flash-latest');
+  populateModelSelect(state.settings.cachedModels, state.settings.model || 'gemini-2.5-flash');
 
   $('inputApiKey').value = state.settings.apiKey || '';
   $('inputApiKey').type = 'password';
@@ -1857,6 +1968,7 @@ function openSettingsModal() {
   $('geminiTestResult').textContent = '';
 
   $('setAutoSave').checked = state.settings.autoSave;
+  $('setPrivacyNoNames').checked = Boolean(state.settings.privacyNoNames);
   $('setRosterHint').checked = state.settings.rosterHint;
   $('setContrast').checked = state.settings.enhanceContrast;
   $('setSaveThumb').checked = state.settings.saveThumbnail;
@@ -1867,10 +1979,11 @@ function openSettingsModal() {
 }
 
 function saveSettingsFromModal() {
-  state.settings.ocrEngine = $('selectOcrEngine').value || 'auto';
+  state.settings.ocrEngine = $('selectOcrEngine').value || 'gemini';
   state.settings.apiKey = $('inputApiKey').value.trim();
   state.settings.model = $('selectGeminiModel').value;
   state.settings.autoSave = $('setAutoSave').checked;
+  state.settings.privacyNoNames = $('setPrivacyNoNames').checked;
   state.settings.rosterHint = $('setRosterHint').checked;
   state.settings.enhanceContrast = $('setContrast').checked;
   state.settings.saveThumbnail = $('setSaveThumb').checked;
@@ -1988,6 +2101,11 @@ function bindEvents() {
 
   // Üst çubuk
   $('btnOpenSettings').addEventListener('click', openSettingsModal);
+  $('topbarProgress').addEventListener('click', () => {
+    state.listStatusFilter = 'pending';
+    $('studentStatusFilter').value = 'pending';
+    switchTab('list');
+  });
   $('btnInstallPwa').addEventListener('click', async () => {
     if (!state.deferredInstallPrompt) return;
     state.deferredInstallPrompt.prompt();
@@ -2148,6 +2266,9 @@ function bindEvents() {
 
   // Onay/Düzeltme modalı
   $('btnCloseReview').addEventListener('click', closeReviewModal);
+  $('reviewImageWrap').addEventListener('click', () => {
+    $('reviewImageWrap').classList.toggle('zoomed');
+  });
   $('btnReviewCancel').addEventListener('click', closeReviewModal);
   $('btnReviewSave').addEventListener('click', saveReviewModal);
   $('btnToggleStudentPicker').addEventListener('click', () => {
@@ -2192,6 +2313,12 @@ function bindEvents() {
   // Kuyruk modalı
   $('btnCloseQueue').addEventListener('click', closeQueueModal);
   $('btnProcessQueue').addEventListener('click', processOfflineQueue);
+  $('btnStopQueue').addEventListener('click', () => {
+    if (state.queueAbortController) {
+      state.queueAbortController.abort();
+      showToast('Toplu okuma durduruluyor...', 'info');
+    }
+  });
   $('btnClearQueue').addEventListener('click', async () => {
     if (state.queue.length === 0) return;
     if (!confirm(`Kuyruktaki ${state.queue.length} fotoğraf silinsin mi?`)) return;

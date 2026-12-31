@@ -13,6 +13,7 @@ import {
   extractStudentsFromMapping,
   generateMebAnalysisXlsx,
 } from '../www/js/excel_engine.js';
+import { parseRetryDelaySeconds } from '../www/js/gemini_vision.js';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`ASSERT FAIL: ${msg}`);
@@ -169,7 +170,15 @@ const splitTest = extractStudentsFromMapping(
 );
 assert(splitTest.length === 2 && splitTest[0].studentNo === '104' && splitTest[0].fullName === 'Ahmet Yılmaz', 'Ayrı Adı+Soyadı eşleştirmesi çalışmalı');
 
-// 5. Gerçek MEB Çok Sekmeli .xlsx Üretimi (Base64 olarak stdout'a ver -> Python ZIP+xmllint doğrulayacak)
+// 5. Gemini 429 kota bekleme süresi ayrıştırma testi
+const d1 = parseRetryDelaySeconds('{"error":{"details":[{"retryDelay":"12.4s"}]}}', 0);
+assert(d1 === 13, `retryDelay 13 sn olmalı, gelen: ${d1}`);
+const d2 = parseRetryDelaySeconds('{"error":{"message":"Please retry in 9.1s."}}', 0);
+assert(d2 === 10, `message retry 10 sn olmalı, gelen: ${d2}`);
+const d3 = parseRetryDelaySeconds('not-json', 1);
+assert(d3 === 15, `fallback attempt 1 -> 15 sn olmalı, gelen: ${d3}`);
+
+// 6. Gerçek MEB Çok Sekmeli .xlsx Üretimi (Base64 olarak stdout'a ver -> Python ZIP+xmllint doğrulayacak)
 const xlsxBytes = generateMebAnalysisXlsx(exam, roster, 'ALL');
 assert(xlsxBytes instanceof Uint8Array && xlsxBytes.length > 2000, '.xlsx binary üretilmeli');
 assert(xlsxBytes[0] === 0x50 && xlsxBytes[1] === 0x4b, '.xlsx PK ZIP imzasıyla başlamalı');
