@@ -138,3 +138,75 @@ export function extractBase64Payload(dataUrl) {
   if (!m) throw new Error('Geçersiz görsel veri biçimi.');
   return { mimeType: m[1], base64: m[2] };
 }
+
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Kolaj için fotoğraf yüklenemedi.'));
+    img.src = src;
+  });
+}
+
+/**
+ * 2 ile 6 adet kırpılmış yazılı puan şeridini üst üste tek bir numaralı kolaj görselinde
+ * ("KAĞIT #1", "KAĞIT #2"...) birleştirir -> 1 API isteğinde 6 kağıt okunur (6x kota tasarrufu!).
+ */
+export async function buildExamBatchCollage(dataUrls, targetWidth = 1080) {
+  if (!Array.isArray(dataUrls) || dataUrls.length === 0) {
+    throw new Error('Kolaj için görsel yok.');
+  }
+  const imgs = [];
+  for (const url of dataUrls) {
+    imgs.push(await loadImageElement(url));
+  }
+
+  const bannerH = 34;
+  const gap = 10;
+  const scaledHeights = imgs.map((im) => {
+    const w = im.naturalWidth || im.width || targetWidth;
+    const h = im.naturalHeight || im.height || 260;
+    return Math.max(120, Math.min(420, Math.round((h * targetWidth) / w)));
+  });
+
+  const totalH = scaledHeights.reduce((sum, h) => sum + bannerH + h + gap, gap);
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = totalH;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, targetWidth, totalH);
+
+  let y = gap;
+  imgs.forEach((im, idx) => {
+    const h = scaledHeights[idx];
+    // Koyu lacivert ayırıcı bant + net kağıt numarası
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(0, y, targetWidth, bannerH);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`=== KAGIT #${idx + 1} ===`, 16, y + bannerH / 2);
+
+    y += bannerH;
+    ctx.drawImage(im, 0, y, targetWidth, h);
+
+    // İnce alt ayırıcı çizgi
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, y + h);
+    ctx.lineTo(targetWidth, y + h);
+    ctx.stroke();
+
+    y += h + gap;
+  });
+
+  return {
+    imageDataUrl: canvas.toDataURL('image/jpeg', 0.82),
+    width: targetWidth,
+    height: totalH,
+    count: imgs.length,
+  };
+}

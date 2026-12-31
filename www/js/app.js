@@ -35,11 +35,12 @@ import {
   extractStudentsFromMapping,
   generateMebAnalysisXlsx,
 } from './excel_engine.js';
-import { captureCroppedFromVideo, processImageFile } from './image_processor.js';
+import { captureCroppedFromVideo, processImageFile, buildExamBatchCollage } from './image_processor.js';
 import {
   GEMINI_MODELS,
   fetchAvailableGeminiModels,
   readExamSheetWithGemini,
+  readExamBatchCollageWithGemini,
   testGeminiConnection,
 } from './gemini_vision.js';
 import {
@@ -61,7 +62,7 @@ const DEFAULT_SETTINGS = {
   ocrEngine: 'gemini', // 'gemini' (önerilen) | 'auto' | 'local_only'
   apiKey: '',
   apiProvider: 'auto', // 'auto' | 'ai_studio' | 'vertex_express'
-  model: 'gemini-2.5-flash',
+  model: 'gemma-3-27b-it',
   cachedModels: [],
   autoSave: true,
   privacyNoNames: false,
@@ -573,10 +574,10 @@ async function runBackgroundScanWorker() {
 
     try {
       const outcome = await analyzeSingleImage(job.captured, job.sectionHint, job.engine, {
-        onRetryWait: (sec, attempt, max, kind) => {
+        onRetryWait: (sec, attempt, max, kind, nextModel) => {
           state.bgStatusText =
-            kind === 'sunucu'
-              ? `↻ Yedek modele geçiliyor (${attempt}/${max})...`
+            kind === 'yedek_model' || kind === 'sunucu'
+              ? `↻ Yedek modele geçiliyor (${nextModel || `${attempt}/${max}`})...`
               : `⏳ Ücretsiz kota bekleniyor (${sec} sn)...`;
           renderBgStatusBar();
         },
@@ -652,6 +653,41 @@ async function runBackgroundScanWorker() {
   renderBgStatusBar();
 }
 
+function evaluateParsedGeminiData(geminiData, sectionHint = 'ALL') {
+  const matchResult = matchStudentFromRoster(
+    {
+      studentNo: geminiData.studentNo,
+      fullName: geminiData.fullName,
+      section: geminiData.section,
+      matchedNoHint: geminiData.matchedNoHint,
+    },
+    state.students,
+    sectionHint || 'ALL'
+  );
+
+  const evalResult = evaluateScanResult({
+    questions: state.activeExam.questions,
+    rawScores: geminiData.rawScores,
+    rawWrittenTotal: geminiData.rawWrittenTotal,
+    matchResult,
+    aiConfidence: geminiData.aiConfidence,
+    hadCorrection: geminiData.hadCorrection,
+    autoSaveEnabled: state.settings.autoSave,
+  });
+
+  const ocrMeta = {
+    confidence: geminiData.aiConfidence,
+    notes: geminiData.notes,
+    rawNo: geminiData.studentNo,
+    rawName: geminiData.fullName,
+    rawSection: geminiData.section,
+    checksumStatus: evalResult.checksumStatus,
+    hadCorrection: geminiData.hadCorrection,
+  };
+
+  return { geminiData, matchResult, evalResult, ocrMeta };
+}
+
 async function analyzeSingleImage(captured, sectionHint = 'ALL', engine = null, options = {}) {
   const activeEngine = engine || resolveActiveOcrEngine();
   let geminiData;
@@ -687,43 +723,12 @@ async function analyzeSingleImage(captured, sectionHint = 'ALL', engine = null, 
           state.settings.cachedModels = liveModels;
         }
         persistSettings();
-        showToast(`Aktif model otomatik güncellendi: ${newModel}`, 'info');
+        showToast(`Yedek modele otomatik geçildi: ${newModel}`, 'info');
       },
     });
   }
 
-  const matchResult = matchStudentFromRoster(
-    {
-      studentNo: geminiData.studentNo,
-      fullName: geminiData.fullName,
-      section: geminiData.section,
-      matchedNoHint: geminiData.matchedNoHint,
-    },
-    state.students,
-    sectionHint || 'ALL'
-  );
-
-  const evalResult = evaluateScanResult({
-    questions: state.activeExam.questions,
-    rawScores: geminiData.rawScores,
-    rawWrittenTotal: geminiData.rawWrittenTotal,
-    matchResult,
-    aiConfidence: geminiData.aiConfidence,
-    hadCorrection: geminiData.hadCorrection,
-    autoSaveEnabled: state.settings.autoSave,
-  });
-
-  const ocrMeta = {
-    confidence: geminiData.aiConfidence,
-    notes: geminiData.notes,
-    rawNo: geminiData.studentNo,
-    rawName: geminiData.fullName,
-    rawSection: geminiData.section,
-    checksumStatus: evalResult.checksumStatus,
-    hadCorrection: geminiData.hadCorrection,
-  };
-
-  return { geminiData, matchResult, evalResult, ocrMeta };
+  return evaluateParsedGeminiData(geminiData, sectionHint);
 }
 
 async function handleGalleryFiles(fileList) {
@@ -1158,8 +1163,14 @@ function renderQueueModalList() {
   const engine = resolveActiveOcrEngine();
   const engineLbl = engine === 'android_mlkit' ? 'ML Kit' : (engine === 'mac_vision' ? 'Mac Vision' : 'Gemini');
   $('btnProcessQueue').disabled = count === 0;
-  $('btnProcessQueue').textContent =
-    count > 0 ? `Kuyruktaki ${count} Kağıdı ${engineLbl} ile Oku` : 'Kuyruk Boş';
+  if (count === 0) {
+    $('btnProcessQueue').textContent = 'Kuyruk Boş';
+  } else if (engine === 'gemini' && count >= 2) {
+    const reqCount = Math.ceil(count / 6);
+    $('btnProcessQueue').textContent = `${count} Kağıdı 6'lı Kolajla Oku (${reqCount} İstek)`;
+  } else {
+    $('btnProcessQueue').textContent = `Kuyruktaki ${count} Kağıdı ${engineLbl} ile Oku`;
+  }
 
   if (count === 0) {
     listEl.innerHTML = `<div class="empty-state"><p>İnternet yokken veya "Seri Kuyruk" modunda çektiğiniz yazılı kağıtları burada birikir.</p></div>`;
@@ -1242,68 +1253,153 @@ async function processOfflineQueue() {
   let stoppedByUser = false;
   const toReview = [];
 
-  for (let i = 0; i < items.length; i++) {
+  const handleParsedQueueItem = async (item, outcome) => {
+    if (outcome.evalResult.decision === 'auto_save' && outcome.matchResult.student) {
+      await commitGradedStudent({
+        student: outcome.matchResult.student,
+        scores: outcome.evalResult.scores,
+        writtenTotal: outcome.evalResult.writtenTotal,
+        ocrMeta: outcome.ocrMeta,
+        thumbnail: state.settings.saveThumbnail ? item.thumbnailDataUrl : null,
+        status: 'graded',
+      });
+      await removeQueueItem(item.id);
+      autoCount++;
+    } else {
+      toReview.push({
+        mode: outcome.evalResult.decision,
+        captured: { imageDataUrl: item.imageDataUrl, thumbnailDataUrl: item.thumbnailDataUrl },
+        geminiData: outcome.geminiData,
+        matchResult: outcome.matchResult,
+        evalResult: outcome.evalResult,
+        queueItemId: item.id,
+      });
+    }
+  };
+
+  // Gemini'de 2+ kağıt varsa 6'lı Toplu Kolaj Okuma kullan -> 6x kota tasarrufu & çok daha hızlı!
+  const useCollage = engine === 'gemini' && items.length >= 2;
+  const batchSize = useCollage ? 6 : 1;
+  let processedSoFar = 0;
+
+  for (let start = 0; start < items.length; start += batchSize) {
     if (abortCtrl?.signal?.aborted) {
       stoppedByUser = true;
       break;
     }
-    const item = items[i];
-    const pct = Math.round(((i + 1) / items.length) * 100);
-    progLabel.textContent = `${getActiveEngineLabel(engine)} okuyor: ${i + 1} / ${items.length}...`;
+
+    const chunk = items.slice(start, start + batchSize);
+    const pct = Math.round((Math.min(items.length, start + chunk.length) / items.length) * 100);
     progPct.textContent = `${pct}%`;
     progBar.style.width = `${pct}%`;
 
-    try {
-      const outcome = await analyzeSingleImage(
-        { imageDataUrl: item.imageDataUrl, thumbnailDataUrl: item.thumbnailDataUrl },
-        item.sectionHint || state.scanSection,
-        engine,
-        {
+    if (useCollage && chunk.length >= 2) {
+      const rangeLbl = `${start + 1}–${start + chunk.length}/${items.length}`;
+      progLabel.textContent = `6'lı Kolaj paketi okunuyor (${rangeLbl})...`;
+      try {
+        const collage = await buildExamBatchCollage(chunk.map((c) => c.imageDataUrl));
+        const sectionHint = chunk[0].sectionHint || state.scanSection;
+        const rosterForHint = state.settings.rosterHint
+          ? (sectionHint && sectionHint !== 'ALL'
+              ? state.students.filter((s) => (s.section || 'Genel') === sectionHint)
+              : state.students)
+          : [];
+
+        const batchParsed = await readExamBatchCollageWithGemini({
+          apiKey: state.settings.apiKey,
+          model: state.settings.model,
+          apiProvider: state.settings.apiProvider || 'auto',
+          cachedModels: state.settings.cachedModels || [],
+          collageDataUrl: collage.imageDataUrl,
+          sheetCount: chunk.length,
+          exam: state.activeExam,
+          rosterHintList: rosterForHint,
+          privacyNoNames: Boolean(state.settings.privacyNoNames),
           signal: abortCtrl?.signal,
-          onRetryWait: (sec, attempt, max, kind) => {
+          onRetryWait: (sec, attempt, max, kind, nextModel) => {
             progLabel.textContent =
-              kind === 'sunucu'
-                ? `Yedek modele geçiliyor (${attempt}/${max}) • Kağıt ${i + 1}/${items.length}`
-                : `Ücretsiz kota bekleniyor (${sec} sn) • Kağıt ${i + 1}/${items.length} (${attempt}/${max})`;
+              kind === 'yedek_model'
+                ? `Yedek modele geçiliyor (${nextModel || `${attempt}/${max}`}) • Paket ${rangeLbl}`
+                : `Ücretsiz kota bekleniyor (${sec} sn) • Paket ${rangeLbl}`;
           },
+          onModelResolved: (newModel, liveModels, newProvider) => {
+            state.settings.model = newModel;
+            if (newProvider) state.settings.apiProvider = newProvider;
+            if (Array.isArray(liveModels) && liveModels.length > 0) state.settings.cachedModels = liveModels;
+            persistSettings();
+            showToast(`Yedek modele otomatik geçildi: ${newModel}`, 'info');
+          },
+        });
+
+        for (let k = 0; k < chunk.length; k++) {
+          const item = chunk[k];
+          const parsed = batchParsed[k];
+          if (parsed) {
+            const outcome = evaluateParsedGeminiData(parsed, item.sectionHint || state.scanSection);
+            await handleParsedQueueItem(item, outcome);
+          } else {
+            errorCount++;
+            item.status = 'error';
+            item.errorMessage = 'Kolajda bu kağıt eksik döndü — tekrar deneyin.';
+            await updateQueueItem(item);
+          }
         }
-      );
+        processedSoFar += chunk.length;
 
-      if (outcome.evalResult.decision === 'auto_save' && outcome.matchResult.student) {
-        await commitGradedStudent({
-          student: outcome.matchResult.student,
-          scores: outcome.evalResult.scores,
-          writtenTotal: outcome.evalResult.writtenTotal,
-          ocrMeta: outcome.ocrMeta,
-          thumbnail: state.settings.saveThumbnail ? item.thumbnailDataUrl : null,
-          status: 'graded',
-        });
-        await removeQueueItem(item.id);
-        autoCount++;
-      } else {
-        toReview.push({
-          mode: outcome.evalResult.decision,
-          captured: { imageDataUrl: item.imageDataUrl, thumbnailDataUrl: item.thumbnailDataUrl },
-          geminiData: outcome.geminiData,
-          matchResult: outcome.matchResult,
-          evalResult: outcome.evalResult,
-          queueItemId: item.id,
-        });
+        if (start + batchSize < items.length && !abortCtrl?.signal?.aborted) {
+          await new Promise((r) => setTimeout(r, 900));
+        }
+        continue;
+      } catch (err) {
+        if (abortCtrl?.signal?.aborted) {
+          stoppedByUser = true;
+          break;
+        }
+        // Kolaj paketi başarısızsa her kağıda hatayı yazıp kullanıcıyı bilgilendir (fotoğraflar kuyrukta güvende!)
+        for (const item of chunk) {
+          errorCount++;
+          item.status = 'error';
+          item.errorMessage = err.message || 'Kolaj okuma hatası';
+          await updateQueueItem(item);
+        }
+        continue;
       }
+    }
 
-      // Ücretsiz Gemini hız sınırına takılmamak için kağıtlar arasında yumuşak ritim (1.2 sn)
-      if (engine === 'gemini' && i + 1 < items.length && !abortCtrl?.signal?.aborted) {
-        await new Promise((r) => setTimeout(r, 1200));
-      }
-    } catch (err) {
+    // Tekil okuma (kuyrukta 1 kağıt varsa veya yerel ML Kit/Mac Vision seçiliyse)
+    for (const item of chunk) {
       if (abortCtrl?.signal?.aborted) {
         stoppedByUser = true;
         break;
       }
-      errorCount++;
-      item.status = 'error';
-      item.errorMessage = err.message || 'Okuma hatası';
-      await updateQueueItem(item);
+      processedSoFar++;
+      progLabel.textContent = `${getActiveEngineLabel(engine)} okuyor: ${processedSoFar} / ${items.length}...`;
+      try {
+        const outcome = await analyzeSingleImage(
+          { imageDataUrl: item.imageDataUrl, thumbnailDataUrl: item.thumbnailDataUrl },
+          item.sectionHint || state.scanSection,
+          engine,
+          {
+            signal: abortCtrl?.signal,
+            onRetryWait: (sec, attempt, max, kind, nextModel) => {
+              progLabel.textContent =
+                kind === 'yedek_model'
+                  ? `Yedek modele geçiliyor (${nextModel || `${attempt}/${max}`}) • Kağıt ${processedSoFar}/${items.length}`
+                  : `Ücretsiz kota bekleniyor (${sec} sn) • Kağıt ${processedSoFar}/${items.length}`;
+            },
+          }
+        );
+        await handleParsedQueueItem(item, outcome);
+      } catch (err) {
+        if (abortCtrl?.signal?.aborted) {
+          stoppedByUser = true;
+          break;
+        }
+        errorCount++;
+        item.status = 'error';
+        item.errorMessage = err.message || 'Okuma hatası';
+        await updateQueueItem(item);
+      }
     }
   }
 

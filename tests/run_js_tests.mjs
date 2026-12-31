@@ -13,7 +13,13 @@ import {
   extractStudentsFromMapping,
   generateMebAnalysisXlsx,
 } from '../www/js/excel_engine.js';
-import { parseRetryDelaySeconds, getFailoverSiblingModels } from '../www/js/gemini_vision.js';
+import {
+  parseRetryDelaySeconds,
+  getFailoverSiblingModels,
+  isGemmaModel,
+  extractJsonFromText,
+  isDailyQuotaExhausted,
+} from '../www/js/gemini_vision.js';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`ASSERT FAIL: ${msg}`);
@@ -178,7 +184,15 @@ assert(d2 === 10, `message retry 10 sn olmalı, gelen: ${d2}`);
 const d3 = parseRetryDelaySeconds('not-json', 1);
 assert(d3 === 15, `fallback attempt 1 -> 15 sn olmalı, gelen: ${d3}`);
 const sibs = getFailoverSiblingModels('gemini-2.5-flash', 'ai_studio');
-assert(sibs.length >= 2 && sibs[0] === 'gemini-2.5-flash-lite' && !sibs.includes('gemini-2.5-flash'), '503 failover kardeş model listesi doğru olmalı');
+assert(
+  sibs.length >= 3 && sibs.includes('gemini-2.5-flash-lite') && sibs.includes('gemma-3-27b-it') && !sibs.includes('gemini-2.5-flash'),
+  'Failover zinciri flash-lite ve yüksek kotalı gemma-3-27b-it içermeli'
+);
+assert(isGemmaModel('gemma-3-27b-it') === true && isGemmaModel('gemini-2.5-flash') === false, 'isGemmaModel doğru ayrım yapmalı');
+const parsedGemma = extractJsonFromText('İşte okunan kağıtlar:\n```json\n{"kagitlar":[{"sira":1,"ogrenci_no":"104"}]}\n```\nTeşekkürler.');
+assert(parsedGemma.kagitlar?.[0]?.ogrenci_no === '104', 'extractJsonFromText Gemma düz metninden JSON çıkarabilmeli');
+assert(isDailyQuotaExhausted('Quota exceeded for metric GenerateRequestsPerDayPerProjectPerModel') === true, 'Günlük RPD tespiti çalışmalı');
+assert(isDailyQuotaExhausted('Resource exhausted per minute') === false, 'Dakikalık RPM günlük sanılmamalı');
 
 // 6. Gerçek MEB Çok Sekmeli .xlsx Üretimi (Base64 olarak stdout'a ver -> Python ZIP+xmllint doğrulayacak)
 const xlsxBytes = generateMebAnalysisXlsx(exam, roster, 'ALL');
