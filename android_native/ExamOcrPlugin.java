@@ -64,7 +64,7 @@ import java.util.regex.Pattern;
 @CapacitorPlugin(name = "ExamOcr")
 public class ExamOcrPlugin extends Plugin {
 
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService executor = Executors.newCachedThreadPool();
     private TextRecognizer recognizer;
 
     private synchronized TextRecognizer getRecognizer() {
@@ -265,12 +265,16 @@ public class ExamOcrPlugin extends Plugin {
                     return;
                 }
 
+                byte[] outBytes = bodyStr.getBytes(StandardCharsets.UTF_8);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(15000);
-                conn.setReadTimeout(28000);
+                conn.setReadTimeout(45000);
                 conn.setDoOutput(true);
+                conn.setFixedLengthStreamingMode(outBytes.length);
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("User-Agent", "YaziliPuanAnaliz-Android/1.0");
 
                 if (headersObj != null) {
                     java.util.Iterator<String> keys = headersObj.keys();
@@ -283,7 +287,6 @@ public class ExamOcrPlugin extends Plugin {
                     }
                 }
 
-                byte[] outBytes = bodyStr.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(outBytes);
                     os.flush();

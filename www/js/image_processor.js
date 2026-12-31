@@ -204,7 +204,7 @@ export async function buildExamBatchCollage(dataUrls, targetWidth = 1080) {
   });
 
   return {
-    imageDataUrl: canvas.toDataURL('image/jpeg', 0.82),
+    imageDataUrl: canvas.toDataURL('image/jpeg', 0.78),
     width: targetWidth,
     height: totalH,
     count: imgs.length,

@@ -9,7 +9,7 @@
  */
 
 import { extractBase64Payload } from './image_processor.js';
-import { nativeAndroidHttpPost } from './local_ocr.js';
+import { isAndroidNativeApp, nativeAndroidHttpPost } from './local_ocr.js';
 
 export const GEMINI_MODELS = [
   { id: 'gemma-3-27b-it', label: 'Gemma 3 27B Vision (AI Studio — Çok Yüksek Ücretsiz Kota)' },
@@ -20,8 +20,8 @@ export const GEMINI_MODELS = [
 ];
 
 const GITHUB_MODELS = [
-  { id: 'openai/gpt-4.1-mini', label: 'GitHub — GPT-4.1-mini Vision (150/gün • Kolajla 900/gün)' },
-  { id: 'openai/gpt-4o-mini', label: 'GitHub — GPT-4o-mini Vision (150/gün • Kolajla 900/gün)' },
+  { id: 'openai/gpt-4.1-mini', label: 'GitHub — GPT-4.1-mini Vision (150/gün • 3\'lü Kolajla 450/gün)' },
+  { id: 'openai/gpt-4o-mini', label: 'GitHub — GPT-4o-mini Vision (150/gün • 3\'lü Kolajla 450/gün)' },
   { id: 'openai/gpt-4.1-nano', label: 'GitHub — GPT-4.1-nano Vision (150/gün • En Hızlı)' },
 ];
 
@@ -253,27 +253,32 @@ async function postJsonSmart({
   headers = {},
   signal,
   preferNativeOrProxy = false,
-  timeoutMs = 24000,
+  timeoutMs = 30000,
 }) {
-  // 1) Android APK yerel HTTP (CORS yok!)
-  if (preferNativeOrProxy) {
-    try {
-      const nativeRes = await nativeAndroidHttpPost({ url: targetUrl, headers, payload });
-      if (nativeRes && typeof nativeRes.status === 'number') {
-        return {
-          ok: Boolean(nativeRes.ok),
-          status: nativeRes.status,
-          rawText: String(nativeRes.rawText || ''),
-          viaProxy: true,
-        };
-      }
-    } catch {
-      // Android değilse veya hata varsa devam et
+  const onAndroidApk = isAndroidNativeApp();
+
+  // 1) Android APK içinde: doğrudan yerel Java HTTP kullan (sıfır CORS, asla Mac proxy'ye düşme!)
+  if (onAndroidApk && preferNativeOrProxy) {
+    const nativeRes = await nativeAndroidHttpPost({ url: targetUrl, headers, payload });
+    if (!nativeRes || typeof nativeRes.status !== 'number') {
+      throw new Error('Android yerel ağ köprüsü yanıt vermedi.');
     }
+    return {
+      ok: Boolean(nativeRes.ok),
+      status: nativeRes.status,
+      rawText: String(nativeRes.rawText || ''),
+      viaProxy: true,
+    };
   }
 
-  // 2) Mac yerel sunucu proxy (GitHub Models tarayıcı CORS'unu aşmak için doğrudan proxy dene)
-  if (preferNativeOrProxy && typeof window !== 'undefined' && /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(window.location.origin)) {
+  // 2) Yalnızca Mac yerel sunucusunda (http://localhost:8770): CORS proxy kullan
+  if (
+    !onAndroidApk &&
+    preferNativeOrProxy &&
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'http:' &&
+    /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)
+  ) {
     try {
       const proxyResp = await fetch('./api/vertex-proxy', {
         method: 'POST',
@@ -349,7 +354,7 @@ function adaptGooglePayloadForModel(modelId, payload, plainTextMode = false) {
   return { ...payload, generationConfig: genCfg };
 }
 
-async function callOpenAICompatible({ apiKey, modelId, provider, prompt, imageDataUrl, maxTokens = 450, signal }) {
+async function callOpenAICompatible({ apiKey, modelId, provider, prompt, imageDataUrl, maxTokens = 500, jsonObjectMode = false, signal }) {
   const targetUrl = provider === 'github_models' ? GITHUB_MODELS_URL : OPENROUTER_URL;
   const headers = { Authorization: `Bearer ${apiKey}` };
   if (provider === 'openrouter') {
@@ -370,6 +375,9 @@ async function callOpenAICompatible({ apiKey, modelId, provider, prompt, imageDa
     max_tokens: maxTokens,
     messages: [{ role: 'user', content: contentParts }],
   };
+  if (jsonObjectMode && provider === 'github_models') {
+    payload.response_format = { type: 'json_object' };
+  }
 
   return postJsonSmart({
     targetUrl,
@@ -588,7 +596,12 @@ function normalizeParsedSheet(parsed, privacyNoNames = false) {
 }
 
 function extractTextFromProviderResponse(rawText, provider) {
-  const data = JSON.parse(rawText);
+  let data;
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    throw new Error(`Sunucudan beklenmeyen yanıt alındı: "${String(rawText || '').slice(0, 80)}"`);
+  }
   if (provider === 'github_models' || provider === 'openrouter') {
     return data?.choices?.[0]?.message?.content || '';
   }
@@ -679,6 +692,7 @@ async function executeVisionRequestWithFailover({
           prompt,
           imageDataUrl,
           maxTokens,
+          jsonObjectMode: true,
           signal,
         });
       } else {

@@ -1162,13 +1162,15 @@ function renderQueueModalList() {
       ? `${count} fotoğraf okunmayı bekliyor`
       : 'Kuyrukta bekleyen fotoğraf yok';
   const engine = resolveActiveOcrEngine();
-  const engineLbl = engine === 'android_mlkit' ? 'ML Kit' : (engine === 'mac_vision' ? 'Mac Vision' : 'Gemini');
+  const engineLbl = engine === 'android_mlkit' ? 'ML Kit' : (engine === 'mac_vision' ? 'Mac Vision' : 'AI');
+  const keyProv = detectProviderFromKey(state.settings.apiKey);
+  const colSize = keyProv === 'github_models' ? 3 : 6;
   $('btnProcessQueue').disabled = count === 0;
   if (count === 0) {
     $('btnProcessQueue').textContent = 'Kuyruk Boş';
   } else if (engine === 'gemini' && count >= 2) {
-    const reqCount = Math.ceil(count / 6);
-    $('btnProcessQueue').textContent = `${count} Kağıdı 6'lı Kolajla Oku (${reqCount} İstek)`;
+    const reqCount = Math.ceil(count / colSize);
+    $('btnProcessQueue').textContent = `${count} Kağıdı ${colSize}'lü Kolajla Oku (${reqCount} İstek)`;
   } else {
     $('btnProcessQueue').textContent = `Kuyruktaki ${count} Kağıdı ${engineLbl} ile Oku`;
   }
@@ -1278,9 +1280,11 @@ async function processOfflineQueue() {
     }
   };
 
-  // Gemini'de 2+ kağıt varsa 6'lı Toplu Kolaj Okuma kullan -> 6x kota tasarrufu & çok daha hızlı!
+  // GitHub Models'te 8.000 token sınırı için 3'lü kolaj (960px), Google AI Studio'da 6'lı kolaj (1080px)
+  const keyProv = detectProviderFromKey(state.settings.apiKey);
   const useCollage = engine === 'gemini' && items.length >= 2;
-  const batchSize = useCollage ? 6 : 1;
+  const batchSize = useCollage ? (keyProv === 'github_models' ? 3 : 6) : 1;
+  const collageWidth = keyProv === 'github_models' ? 960 : 1080;
   let processedSoFar = 0;
 
   for (let start = 0; start < items.length; start += batchSize) {
@@ -1296,15 +1300,16 @@ async function processOfflineQueue() {
 
     if (useCollage && chunk.length >= 2) {
       const rangeLbl = `${start + 1}–${start + chunk.length}/${items.length}`;
-      progLabel.textContent = `6'lı Kolaj paketi okunuyor (${rangeLbl})...`;
+      progLabel.textContent = `${batchSize}'lü Kolaj paketi okunuyor (${rangeLbl})...`;
       try {
-        const collage = await buildExamBatchCollage(chunk.map((c) => c.imageDataUrl));
+        const collage = await buildExamBatchCollage(chunk.map((c) => c.imageDataUrl), collageWidth);
         const sectionHint = chunk[0].sectionHint || state.scanSection;
-        const rosterForHint = state.settings.rosterHint
+        const rosterBase = state.settings.rosterHint
           ? (sectionHint && sectionHint !== 'ALL'
               ? state.students.filter((s) => (s.section || 'Genel') === sectionHint)
               : state.students)
           : [];
+        const rosterForHint = keyProv === 'github_models' ? rosterBase.slice(0, 75) : rosterBase;
 
         const batchParsed = await readExamBatchCollageWithGemini({
           apiKey: state.settings.apiKey,
@@ -1356,14 +1361,9 @@ async function processOfflineQueue() {
           stoppedByUser = true;
           break;
         }
-        // Kolaj paketi başarısızsa her kağıda hatayı yazıp kullanıcıyı bilgilendir (fotoğraflar kuyrukta güvende!)
-        for (const item of chunk) {
-          errorCount++;
-          item.status = 'error';
-          item.errorMessage = err.message || 'Kolaj okuma hatası';
-          await updateQueueItem(item);
-        }
-        continue;
+        // Kolaj token/boyut sınırına takıldıysa pes etme — bu paketteki kağıtları otomatik tek tek oku!
+        progLabel.textContent = `Kolaj sınırı aşıldı, bu ${chunk.length} kağıt tek tek okunuyor...`;
+        // continue yapma -> hemen aşağıdaki tekil okuma döngüsüne ak!
       }
     }
 
