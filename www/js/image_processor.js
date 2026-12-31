@@ -79,22 +79,23 @@ export function captureCroppedFromVideo(videoEl, guideEl, enhance = true) {
       let rawW = gRect.width / scale;
       let rawH = gRect.height / scale;
 
-      // %12 güvenlik payı: kenara taşan öğrenci numarası veya TOPLAM kutusu kesilmesin
+      // Üst kısımda (Adı Soyadı / Öğrenci No satırı) ekstra %22 güvenlik payı: kurşun kalem isimler asla kesilmesin
       const padX = rawW * 0.08;
-      const padY = rawH * 0.16;
+      const padTop = rawH * 0.22;
+      const padBottom = rawH * 0.14;
       sx = Math.max(0, Math.floor(rawX - padX));
-      sy = Math.max(0, Math.floor(rawY - padY));
+      sy = Math.max(0, Math.floor(rawY - padTop));
       sw = Math.min(vw - sx, Math.ceil(rawW + padX * 2));
-      sh = Math.min(vh - sy, Math.ceil(rawH + padY * 2));
+      sh = Math.min(vh - sy, Math.ceil(rawH + padTop + padBottom));
     }
   }
 
-  const apiCanvas = renderScaledCanvas(videoEl, sx, sy, sw, sh, 1100, enhance);
+  const apiCanvas = renderScaledCanvas(videoEl, sx, sy, sw, sh, 1280, enhance);
   const thumbCanvas = renderScaledCanvas(videoEl, sx, sy, sw, sh, 440, false);
 
   return {
-    imageDataUrl: apiCanvas.toDataURL('image/jpeg', 0.82),
-    thumbnailDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.70),
+    imageDataUrl: apiCanvas.toDataURL('image/jpeg', 0.88),
+    thumbnailDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.72),
     width: apiCanvas.width,
     height: apiCanvas.height,
   };
@@ -111,12 +112,12 @@ export async function processImageFile(file, enhance = true) {
       try {
         const w = img.naturalWidth || img.width;
         const h = img.naturalHeight || img.height;
-        const apiCanvas = renderScaledCanvas(img, 0, 0, w, h, 1150, enhance);
+        const apiCanvas = renderScaledCanvas(img, 0, 0, w, h, 1280, enhance);
         const thumbCanvas = renderScaledCanvas(img, 0, 0, w, h, 440, false);
         URL.revokeObjectURL(url);
         resolve({
-          imageDataUrl: apiCanvas.toDataURL('image/jpeg', 0.82),
-          thumbnailDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.70),
+          imageDataUrl: apiCanvas.toDataURL('image/jpeg', 0.88),
+          thumbnailDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.72),
           width: apiCanvas.width,
           height: apiCanvas.height,
         });
@@ -149,10 +150,10 @@ function loadImageElement(src) {
 }
 
 /**
- * 2 ile 6 adet kırpılmış yazılı puan şeridini üst üste tek bir numaralı kolaj görselinde
- * ("KAĞIT #1", "KAĞIT #2"...) birleştirir -> 1 API isteğinde 6 kağıt okunur (6x kota tasarrufu!).
+ * 2 ile 3 adet kırpılmış yazılı puan şeridini yüksek netlikte (1280px, JPEG 0.88)
+ * üst üste tek bir numaralı kolaj görselinde ("KAGIT #1", "KAGIT #2"...) birleştirir.
  */
-export async function buildExamBatchCollage(dataUrls, targetWidth = 1080) {
+export async function buildExamBatchCollage(dataUrls, targetWidth = 1280) {
   if (!Array.isArray(dataUrls) || dataUrls.length === 0) {
     throw new Error('Kolaj için görsel yok.');
   }
@@ -161,12 +162,12 @@ export async function buildExamBatchCollage(dataUrls, targetWidth = 1080) {
     imgs.push(await loadImageElement(url));
   }
 
-  const bannerH = 34;
-  const gap = 10;
+  const bannerH = 36;
+  const gap = 12;
   const scaledHeights = imgs.map((im) => {
     const w = im.naturalWidth || im.width || targetWidth;
-    const h = im.naturalHeight || im.height || 260;
-    return Math.max(120, Math.min(420, Math.round((h * targetWidth) / w)));
+    const h = im.naturalHeight || im.height || 300;
+    return Math.max(160, Math.min(540, Math.round((h * targetWidth) / w)));
   });
 
   const totalH = scaledHeights.reduce((sum, h) => sum + bannerH + h + gap, gap);
@@ -204,7 +205,7 @@ export async function buildExamBatchCollage(dataUrls, targetWidth = 1080) {
   });
 
   return {
-    imageDataUrl: canvas.toDataURL('image/jpeg', 0.78),
+    imageDataUrl: canvas.toDataURL('image/jpeg', 0.88),
     width: targetWidth,
     height: totalH,
     count: imgs.length,

@@ -20,10 +20,10 @@ export const GEMINI_MODELS = [
 ];
 
 export const OPENROUTER_FALLBACK_MODELS = [
-  { id: 'openrouter/free', label: 'OpenRouter — Otomatik Ücretsiz Vision (50/gün • 6\'lı Kolajla 300/gün)' },
+  { id: 'google/gemma-4-31b-it:free', label: 'OpenRouter — Gemma 4 31B Vision (Önerilen • Türkçe El Yazısı)' },
   { id: 'nvidia/nemotron-3.5-super-vl:free', label: 'OpenRouter — Nemotron 3.5 Super VL (Ücretsiz • 1M Bağlam)' },
-  { id: 'google/gemma-4-31b-it:free', label: 'OpenRouter — Gemma 4 31B Vision (Ücretsiz)' },
   { id: 'google/gemma-4-26b-a4b-it:free', label: 'OpenRouter — Gemma 4 26B Vision (Ücretsiz • Hızlı)' },
+  { id: 'openrouter/free', label: 'OpenRouter — Otomatik Yedek Ücretsiz Vision' },
 ];
 
 export const NVIDIA_FALLBACK_MODELS = [
@@ -112,15 +112,15 @@ function isSuitableVisionModel(modelObj) {
 
 function scoreOpenRouterVisionModel(id) {
   const s = String(id || '').toLowerCase();
-  if (s === 'openrouter/free') return 2000;
-  if (s.includes('nemotron') && s.includes('vl')) return 1400;
-  if (s.includes('gemma-4-31b')) return 1360;
-  if (s.includes('gemma-4-26b')) return 1330;
-  if (s.includes('gemma-4')) return 1300;
-  if (s.includes('qwen') && (s.includes('vl') || s.includes('3.8') || s.includes('3.5'))) return 1260;
-  if (s.includes('gemma-3-27b')) return 1220;
-  if (s.includes('llama-4')) return 1180;
-  if (s.includes('mistral') || s.includes('pixtral')) return 1120;
+  if (s === 'openrouter/free') return 900;
+  if (s.includes('gemma-4-31b')) return 1500;
+  if (s.includes('nemotron') && s.includes('vl')) return 1460;
+  if (s.includes('gemma-4-26b')) return 1420;
+  if (s.includes('gemma-4')) return 1380;
+  if (s.includes('qwen') && (s.includes('vl') || s.includes('3.8') || s.includes('3.5'))) return 1340;
+  if (s.includes('gemma-3-27b')) return 1300;
+  if (s.includes('llama-4')) return 1240;
+  if (s.includes('mistral') || s.includes('pixtral')) return 1180;
   return 1000;
 }
 
@@ -569,13 +569,15 @@ export async function fetchAvailableGeminiModels(apiKey) {
           .map(({ id, label }) => ({ id, label }));
 
         if (freeVision.length > 0) {
-          const seen = new Set(['openrouter/free']);
-          const merged = [OPENROUTER_FALLBACK_MODELS[0]];
+          const seen = new Set();
+          const merged = [];
           for (const item of freeVision) {
             if (seen.has(item.id)) continue;
             seen.add(item.id);
             merged.push(item);
           }
+          const routerFallback = OPENROUTER_FALLBACK_MODELS[OPENROUTER_FALLBACK_MODELS.length - 1];
+          if (!seen.has(routerFallback.id)) merged.push(routerFallback);
           return { provider: 'openrouter', models: merged };
         }
       }
@@ -673,14 +675,14 @@ export async function fetchAvailableGeminiModels(apiKey) {
 function buildRosterBlock(rosterHintList, privacyNoNames) {
   if (!Array.isArray(rosterHintList) || rosterHintList.length === 0) return '';
   if (privacyNoNames) {
-    const nums = rosterHintList.slice(0, 160).map((s) => s.studentNo).filter(Boolean).join(', ');
+    const nums = rosterHintList.slice(0, 350).map((s) => s.studentNo).filter(Boolean).join(', ');
     return nums ? `\n\nGEÇERLİ ÖĞRENCİ NUMARALARI: ${nums}` : '';
   }
   const compact = rosterHintList
-    .slice(0, 120)
+    .slice(0, 300)
     .map((s) => `${s.studentNo}: ${s.fullName}${s.section ? ` (${s.section})` : ''}`)
     .join('\n');
-  return `\n\nREFERANS SINIF LİSTESİ (Öğrenci el yazısını eşleştirmek için):\n${compact}`;
+  return `\n\nREFERANS SINIF LİSTESİ (Silik kurşun kalem el yazısını ve numarayı bu listeden mutlaka eşleştir):\n${compact}`;
 }
 
 function buildExamReadPrompt(exam, rosterHintList = [], privacyNoNames = false) {
@@ -690,11 +692,11 @@ function buildExamReadPrompt(exam, rosterHintList = [], privacyNoNames = false) 
   const rosterBlock = buildRosterBlock(rosterHintList, privacyNoNames);
 
   const nameRule = privacyNoNames
-    ? '7. GİZLİLİK MODU: "adi_soyadi" alanını boş ("") bırak; YALNIZCA "ogrenci_no", "sinif_sube" ve "eslesen_no" oku.'
-    : '7. Öğrencinin el yazısı "ogrenci_no", "adi_soyadi", "sinif_sube" alanlarını oku; referans listeden eşleşen numarayı "eslesen_no" alanına yaz.';
+    ? '7. GİZLİLİK MODU: "adi_soyadi" alanını boş ("") bırak; YALNIZCA tablonun üst sağındaki "ogrenci_no", "sinif_sube" ve "eslesen_no" alanlarını oku.'
+    : '7. ÇOK ÖNEMLİ — ÖĞRENCİ KİMLİĞİ: Puan tablosunun HEMEN ÜSTÜNDEKİ satırda kurşun kalemle/tükenmezle yazılmış "Adı ve Soyadı" (sol üst), "Sınıfı/Şubesi" (orta üst) ve "Öğrenci Numarası" (sağ üst) alanlarını DİKKATLE OKU! Yazı silik olsa bile görebildiğin harfleri/rakamları mutlaka yaz ve aşağıdaki REFERANS SINIF LİSTESİ ile karşılaştırıp kesin eşleşen öğrencinin numarasını "eslesen_no", tam adını "adi_soyadi" alanına yaz; yazı varken asla boş bırakma!';
 
   return `Sen bir Türk lise/ortaokul yazılı sınav kağıdı puan okuma uzmanısın.
-Fotoğrafta öğrenci bilgileri (Adı Soyadı, Sınıf/Şube, Öğrenci No) ve "ÖĞRETMEN PUAN ÇİZELGESİ" tablosu bulunuyor.
+Fotoğrafın ÜST SATIRINDA öğrenci bilgileri ("Adı ve Soyadı", "Sınıfı/Şubesi", "Öğrenci Numarası"), hemen ALTINDA "ÖĞRETMEN PUAN ÇİZELGESİ" tablosu bulunuyor.
 
 BEKLENEN TABLO:
 - Tam olarak ${questions.length} soru sütunu: ${qDesc}
@@ -709,8 +711,8 @@ KURALLAR:
 6. Net okunduysa "guven": "yuksek", hafif belirsizse "orta", bulanıksa "dusuk" ver.
 ${nameRule}
 
-SADECE geçerli tek bir JSON nesnesi döndür (başka açıklama yazma):
-{"ogrenci_no":"","adi_soyadi":"","sinif_sube":"","eslesen_no":"","soru_puanlari":[${questions.map(() => '"0"').join(',')}],"toplam_yazili_mi":false,"toplam_metin":"","duzeltme_var":false,"guven":"yuksek","notlar":""}${rosterBlock}`;
+SADECE geçerli tek bir JSON nesnesi döndür (başka açıklama yazma, tüm alanları doldur):
+{"ogrenci_no":"342","adi_soyadi":"Örnek Ad Soyad","sinif_sube":"9-A","eslesen_no":"342","soru_puanlari":[${questions.map(() => '"0"').join(',')}],"toplam_yazili_mi":true,"toplam_metin":"0","duzeltme_var":false,"guven":"yuksek","notlar":""}${rosterBlock}`;
 }
 
 function buildCollageBatchPrompt(exam, count, rosterHintList = [], privacyNoNames = false) {
@@ -719,14 +721,14 @@ function buildCollageBatchPrompt(exam, count, rosterHintList = [], privacyNoName
   const totalMax = questions.reduce((a, q) => a + (Number(q.maxScore) || 0), 0);
   const rosterBlock = buildRosterBlock(rosterHintList, privacyNoNames);
   const nameNote = privacyNoNames
-    ? 'GİZLİLİK MODU: "adi_soyadi" alanını tüm kağıtlarda "" bırak; sadece öğrenci no oku.'
-    : 'Her kağıttaki "ogrenci_no", "adi_soyadi", "sinif_sube" ve referans listeden "eslesen_no" bilgilerini oku.';
+    ? 'GİZLİLİK MODU: "adi_soyadi" alanını tüm kağıtlarda "" bırak; her kağıdın sağ üstündeki öğrenci numarasını ("ogrenci_no", "eslesen_no") oku.'
+    : 'ÇOK ÖNEMLİ — HER KAĞIDIN KİMLİĞİNİ OKU: Her şeritte puan tablosunun HEMEN ÜSTÜNDEKİ satırda kurşun kalemle/tükenmezle yazılmış "Adı ve Soyadı" (sol üst), "Sınıfı/Şubesi" (orta üst) ve "Öğrenci Numarası" (sağ üst) vardır! Yazı silik olsa bile dikkatle okuyup REFERANS SINIF LİSTESİ ile eşleştir; her kağıt için "ogrenci_no", "adi_soyadi", "sinif_sube" ve listedeki eşleşen "eslesen_no" alanlarını MUTLAKA doldur (boş bırakma!).';
 
-  return `Bu tek görselde üstten alta doğru lacivert başlıklarla ayrılmış TAM OLARAK ${count} adet yazılı sınav puan çizelgesi (KAGIT #1 .. KAGIT #${count}) bulunmaktadır.
+  return `Bu tek görselde üstten alta doğru lacivert "=== KAGIT #1 ===" .. "=== KAGIT #${count} ===" başlıklarıyla ayrılmış TAM OLARAK ${count} adet Türk yazılı sınav kağıdı başlığı ve puan çizelgesi bulunmaktadır.
 
-HER KAĞITTAKİ TABLO YAPISI:
-- ${questions.length} soru sütunu: ${qDesc}
-- En sağda "TOPLAM" kutusu (tam puan: ${totalMax}).
+HER KAĞITTAKİ YERLEŞİM:
+- ÜST SATIR (tablonun üstünde): Sol üstte "Adı ve Soyadı", ortada "Sınıfı/Şubesi", sağ üstte "Öğrenci Numarası" (genellikle ince kurşun kalem el yazısı).
+- ALT TABLO ("ÖĞRETMEN PUAN ÇİZELGESİ"): ${questions.length} soru sütunu (${qDesc}) + en sağda "TOPLAM" kutusu (tam puan: ${totalMax}).
 
 KURALLAR:
 1. "kagitlar" dizisi TAM OLARAK ${count} elemanlı olmalı; sira = 1..${count} sırasıyla her kağıdı ayrı nesne olarak döndür.
@@ -736,7 +738,7 @@ KURALLAR:
 5. ${nameNote}
 
 SADECE geçerli JSON nesnesi döndür (ek metin yazma):
-{"kagitlar":[{"sira":1,"ogrenci_no":"","adi_soyadi":"","sinif_sube":"","eslesen_no":"","soru_puanlari":[${questions.map(() => '"0"').join(',')}],"toplam_yazili_mi":false,"toplam_metin":"","duzeltme_var":false,"guven":"yuksek","notlar":""}]}${rosterBlock}`;
+{"kagitlar":[{"sira":1,"ogrenci_no":"342","adi_soyadi":"Örnek Ad Soyad","sinif_sube":"9-A","eslesen_no":"342","soru_puanlari":[${questions.map(() => '"0"').join(',')}],"toplam_yazili_mi":true,"toplam_metin":"0","duzeltme_var":false,"guven":"yuksek","notlar":""}]}${rosterBlock}`;
 }
 
 const SINGLE_ITEM_SCHEMA_PROPS = {
@@ -1039,7 +1041,7 @@ export async function readExamSheetWithGemini({
   onModelResolved,
 }) {
   const prompt = buildExamReadPrompt(exam, rosterHintList, privacyNoNames);
-  const { text } = await executeVisionRequestWithFailover({
+  const { text, resolvedModel } = await executeVisionRequestWithFailover({
     apiKey,
     model,
     apiProvider,
@@ -1058,7 +1060,7 @@ export async function readExamSheetWithGemini({
     throw new Error('Model boş yanıt döndürdü. Fotoğrafı daha net çekip deneyin.');
   }
   const parsed = extractJsonFromText(text);
-  return normalizeParsedSheet(parsed, privacyNoNames);
+  return { ...normalizeParsedSheet(parsed, privacyNoNames), usedModel: resolvedModel };
 }
 
 export async function readExamBatchCollageWithGemini({
@@ -1076,7 +1078,7 @@ export async function readExamBatchCollageWithGemini({
   onModelResolved,
 }) {
   const prompt = buildCollageBatchPrompt(exam, sheetCount, rosterHintList, privacyNoNames);
-  const { text } = await executeVisionRequestWithFailover({
+  const { text, resolvedModel } = await executeVisionRequestWithFailover({
     apiKey,
     model,
     apiProvider,
@@ -1104,7 +1106,7 @@ export async function readExamBatchCollageWithGemini({
   arr.forEach((item, i) => {
     const pos = Number.isInteger(item?.sira) && item.sira >= 1 && item.sira <= sheetCount ? item.sira - 1 : i;
     if (pos >= 0 && pos < sheetCount && !out[pos]) {
-      out[pos] = normalizeParsedSheet(item, privacyNoNames);
+      out[pos] = { ...normalizeParsedSheet(item, privacyNoNames), usedModel: resolvedModel };
     }
   });
   return out;
@@ -1137,7 +1139,8 @@ export async function testGeminiConnection(apiKey, model = 'gemma-3-27b-it') {
       }
     }
 
-    const reqModel = modelsList.some((m) => m.id === model) ? model : modelsList[0].id;
+    const preferDedicated = keyProvider === 'openrouter' && model === 'openrouter/free' && modelsList[0]?.id !== 'openrouter/free';
+    const reqModel = (!preferDedicated && modelsList.some((m) => m.id === model)) ? model : modelsList[0].id;
     const candidates = [reqModel, ...modelsList.map((m) => m.id).filter((id) => id !== reqModel)].slice(0, 4);
     const errors = [];
 

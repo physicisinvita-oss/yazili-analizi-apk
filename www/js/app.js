@@ -131,6 +131,16 @@ function loadSettings() {
   } catch {
     state.settings = { ...DEFAULT_SETTINGS };
   }
+  // Eski sürümden kalan rastgele openrouter/free seçimini tek seferlik güçlü Gemma 4 31B Vision'a yükselt
+  if (
+    detectProviderFromKey(state.settings.apiKey) === 'openrouter' &&
+    state.settings.model === 'openrouter/free' &&
+    !state.settings.migratedOrDedicated
+  ) {
+    state.settings.model = 'google/gemma-4-31b-it:free';
+    state.settings.migratedOrDedicated = true;
+    persistSettings();
+  }
 }
 
 function persistSettings() {
@@ -871,8 +881,9 @@ function openReviewModal({ mode, captured, geminiData, matchResult, evalResult, 
 
   // Ham OCR öğrenci bilgisi
   if (geminiData) {
+    const mdlTag = geminiData.usedModel ? ` • [${geminiData.usedModel}]` : '';
     $('reviewOcrRawInfo').textContent =
-      `Kağıttan okunan: No "${geminiData.studentNo || '-'}" • Ad "${geminiData.fullName || '-'}"${geminiData.section ? ` • Şube "${geminiData.section}"` : ''}`;
+      `Kağıttan okunan: No "${geminiData.studentNo || '-'}" • Ad "${geminiData.fullName || '-'}"${geminiData.section ? ` • Şube "${geminiData.section}"` : ''}${mdlTag}`;
   } else {
     $('reviewOcrRawInfo').textContent = '';
   }
@@ -1168,17 +1179,17 @@ function renderQueueModalList() {
       : 'Kuyrukta bekleyen fotoğraf yok';
   const engine = resolveActiveOcrEngine();
   const engineLbl = engine === 'android_mlkit' ? 'ML Kit' : (engine === 'mac_vision' ? 'Mac Vision' : 'AI');
-  const keyProv = detectProviderFromKey(state.settings.apiKey);
-  const colSize = keyProv === 'nvidia_nim' ? 4 : 6;
+  const colSize = 3;
+  const collageToggle = $('queueUseCollage');
+  const wantCollage = !collageToggle || collageToggle.checked;
   $('btnProcessQueue').disabled = count === 0;
   if (count === 0) {
     $('btnProcessQueue').textContent = 'Kuyruk Boş';
-  } else if (engine === 'gemini' && count >= 2) {
+  } else if (engine === 'gemini' && count >= 2 && wantCollage) {
     const reqCount = Math.ceil(count / colSize);
-    const colLbl = colSize === 4 ? "4'lü" : "6'lı";
-    $('btnProcessQueue').textContent = `${count} Kağıdı ${colLbl} Kolajla Oku (${reqCount} İstek)`;
+    $('btnProcessQueue').textContent = `${count} Kağıdı 3'lü Kolajla Oku (${reqCount} İstek)`;
   } else {
-    $('btnProcessQueue').textContent = `Kuyruktaki ${count} Kağıdı ${engineLbl} ile Oku`;
+    $('btnProcessQueue').textContent = `Kuyruktaki ${count} Kağıdı Tek Tek Oku (${engineLbl})`;
   }
 
   if (count === 0) {
@@ -1286,11 +1297,11 @@ async function processOfflineQueue() {
     }
   };
 
-  // NVIDIA NIM'de net ve hızlı 4'lü kolaj (1024px), OpenRouter & Google AI Studio'da 6'lı kolaj (1080px)
-  const keyProv = detectProviderFromKey(state.settings.apiKey);
-  const useCollage = engine === 'gemini' && items.length >= 2;
-  const batchSize = useCollage ? (keyProv === 'nvidia_nim' ? 4 : 6) : 1;
-  const collageWidth = keyProv === 'nvidia_nim' ? 1024 : 1080;
+  // Kurşun kalem öğrenci ad-soyad ve numaraları net okunsun diye 3'lü yüksek netlikte (1280px) kolaj veya tek tek okuma
+  const collageToggle = $('queueUseCollage');
+  const useCollage = engine === 'gemini' && items.length >= 2 && (!collageToggle || collageToggle.checked);
+  const batchSize = useCollage ? 3 : 1;
+  const collageWidth = 1280;
   let processedSoFar = 0;
 
   for (let start = 0; start < items.length; start += batchSize) {
@@ -1306,8 +1317,7 @@ async function processOfflineQueue() {
 
     if (useCollage && chunk.length >= 2) {
       const rangeLbl = `${start + 1}–${start + chunk.length}/${items.length}`;
-      const colLbl = batchSize === 4 ? "4'lü" : "6'lı";
-      progLabel.textContent = `${colLbl} Kolaj paketi okunuyor (${rangeLbl})...`;
+      progLabel.textContent = `3'lü Net Kolaj okunuyor (${rangeLbl})...`;
       try {
         const collage = await buildExamBatchCollage(chunk.map((c) => c.imageDataUrl), collageWidth);
         const sectionHint = chunk[0].sectionHint || state.scanSection;
@@ -2518,6 +2528,7 @@ function bindEvents() {
 
   // Kuyruk modalı
   $('btnCloseQueue').addEventListener('click', closeQueueModal);
+  $('queueUseCollage').addEventListener('change', renderQueueModalList);
   $('btnProcessQueue').addEventListener('click', processOfflineQueue);
   $('btnStopQueue').addEventListener('click', () => {
     if (state.queueAbortController) {

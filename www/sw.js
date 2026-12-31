@@ -1,4 +1,4 @@
-const CACHE_NAME = 'yazili-puan-analiz-v14';
+const CACHE_NAME = 'yazili-puan-analiz-v15';
 
 const APP_ASSETS = [
   './',

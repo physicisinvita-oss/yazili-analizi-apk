@@ -172,16 +172,19 @@ export function matchStudentFromRoster(readInfo, students, activeSection = 'ALL'
       reasons.push('AI numara önerisi');
     }
 
-    // 2. Ad-Soyad eşleşmesi
+    // 2. Ad-Soyad eşleşmesi (kurşun kalem el yazısında 1–2 harf sapmasına toleranslı)
     const nSim = rawName ? nameSimilarity(rawName, st.fullName) : 0;
     if (nSim >= 0.92) {
-      score += 0.42;
+      score += 0.52;
       reasons.push('Ad-soyad tam');
     } else if (nSim >= 0.78) {
-      score += 0.32;
+      score += 0.44;
       reasons.push('Ad-soyad çok yakın');
-    } else if (nSim >= 0.58) {
-      score += 0.18;
+    } else if (nSim >= 0.65) {
+      score += 0.30;
+      reasons.push('Ad-soyad yakın');
+    } else if (nSim >= 0.52) {
+      score += 0.20;
       reasons.push('Ad-soyad kısmen yakın');
     }
 
@@ -230,10 +233,10 @@ export function matchStudentFromRoster(readInfo, students, activeSection = 'ALL'
   } else if (top && top.score >= 0.78 && margin >= 0.15) {
     confidence = 'high';
     matchedStudent = top.student;
-  } else if (top && top.nSim >= 0.88 && !rawNo && margin >= 0.18) {
+  } else if (top && top.nSim >= 0.88 && !rawNo && margin >= 0.16) {
     confidence = 'high';
     matchedStudent = top.student;
-  } else if (top && top.score >= 0.40) {
+  } else if (top && (top.score >= 0.40 || (!rawNo && top.nSim >= 0.70 && margin >= 0.08))) {
     confidence = 'medium';
     matchedStudent = top.student;
   }

@@ -79,6 +79,9 @@ assert(m2.confidence === 'medium', 'Numara tutup ad bambaşka ise medium güven 
 const m3 = matchStudentFromRoster({ studentNo: '', fullName: 'Ayse Demir', section: '9-A' }, roster, '9-A');
 assert(m3.student?.id === 's2' && m3.isDuplicate === true, 'Numarasız ad eşleşmesi ve duplicate algılama çalışmalı');
 
+const m4 = matchStudentFromRoster({ studentNo: '', fullName: 'Ahmot Yilmoz', section: '' }, roster, 'ALL');
+assert(m4.student?.id === 's1' && m4.confidence === 'medium', `Kurşun kalem 2 harf hatalı numarasız ad eşleşmesi öğrenciyi bulmalı (gelen: ${m4.student?.id}, ${m4.confidence})`);
+
 // 2. Puan Sağlama & Otomatik Onay Karar Testleri
 const eAuto = evaluateScanResult({
   questions: exam.questions,
@@ -216,8 +219,8 @@ const orText = extractTextFromProviderResponse(
 assert(orText === 'OK', 'Geçerli OpenRouter JSON yanıtı doğru okunmalı');
 const nvSibs = getFailoverSiblingModels('nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim');
 assert(nvSibs.length >= 2 && nvSibs.includes('google/gemma-4-31b-it'), 'NVIDIA NIM failover zinciri yedek vision modelleri içermeli');
-const orSibs = getFailoverSiblingModels('openrouter/free', 'openrouter');
-assert(orSibs.length >= 2 && orSibs.includes('nvidia/nemotron-3.5-super-vl:free'), 'OpenRouter failover zinciri ücretsiz vision modelleri içermeli');
+const orSibs = getFailoverSiblingModels('google/gemma-4-31b-it:free', 'openrouter');
+assert(orSibs.length >= 2 && orSibs.includes('nvidia/nemotron-3.5-super-vl:free') && orSibs.includes('openrouter/free'), 'OpenRouter failover zinciri güçlü ücretsiz vision modelleri ve openrouter/free yedeğini içermeli');
 
 // 6. Gerçek MEB Çok Sekmeli .xlsx Üretimi (Base64 olarak stdout'a ver -> Python ZIP+xmllint doğrulayacak)
 const xlsxBytes = generateMebAnalysisXlsx(exam, roster, 'ALL');
