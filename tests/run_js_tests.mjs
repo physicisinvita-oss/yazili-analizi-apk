@@ -13,7 +13,7 @@ import {
   extractStudentsFromMapping,
   generateMebAnalysisXlsx,
 } from '../www/js/excel_engine.js';
-import { parseRetryDelaySeconds } from '../www/js/gemini_vision.js';
+import { parseRetryDelaySeconds, getFailoverSiblingModels } from '../www/js/gemini_vision.js';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`ASSERT FAIL: ${msg}`);
@@ -177,6 +177,8 @@ const d2 = parseRetryDelaySeconds('{"error":{"message":"Please retry in 9.1s."}}
 assert(d2 === 10, `message retry 10 sn olmalı, gelen: ${d2}`);
 const d3 = parseRetryDelaySeconds('not-json', 1);
 assert(d3 === 15, `fallback attempt 1 -> 15 sn olmalı, gelen: ${d3}`);
+const sibs = getFailoverSiblingModels('gemini-2.5-flash', 'ai_studio');
+assert(sibs.length >= 2 && sibs[0] === 'gemini-2.5-flash-lite' && !sibs.includes('gemini-2.5-flash'), '503 failover kardeş model listesi doğru olmalı');
 
 // 6. Gerçek MEB Çok Sekmeli .xlsx Üretimi (Base64 olarak stdout'a ver -> Python ZIP+xmllint doğrulayacak)
 const xlsxBytes = generateMebAnalysisXlsx(exam, roster, 'ALL');

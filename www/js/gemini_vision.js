@@ -129,9 +129,20 @@ function friendlyGeminiError(status, bodyText, modelId = '') {
     return `Ücretsiz kota/hız sınırına ulaşıldı. Biraz bekleyip tekrar deneyin veya Flash-Lite modelini seçin${detail}`;
   }
   if (status >= 500) {
-    return 'Google sunucusu geçici olarak yanıt vermedi. Tekrar deneyin.';
+    return `Google sunucusu geçici olarak yoğun (${status}). Otomatik denemeler de yanıt vermedi; kağıt kuyruğa alındı${detail}`;
   }
   return `Google API hatası (${status})${detail}`;
+}
+
+/**
+ * Bir model 500/503/zaman aşımı verdiğinde anında geçilebilecek kardeş hızlı Flash modellerini döndürür.
+ */
+export function getFailoverSiblingModels(primaryModel, provider = 'ai_studio') {
+  const clean = normalizeModelId(primaryModel);
+  const pool = provider === 'vertex_express'
+    ? ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash']
+    : ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-latest'];
+  return pool.filter((m) => m !== clean);
 }
 
 async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback = false, timeoutMs = 20000 }) {
@@ -384,7 +395,7 @@ export async function readExamSheetWithGemini({
   const { mimeType, base64 } = extractBase64Payload(imageDataUrl);
   const prompt = buildExamReadPrompt(exam, rosterHintList, privacyNoNames);
 
-  const payload = {
+  const strictPayload = {
     contents: [
       {
         role: 'user',
@@ -402,29 +413,101 @@ export async function readExamSheetWithGemini({
     },
   };
 
-  let res;
-  for (let attempt = 0; attempt <= maxRateLimitRetries; attempt++) {
-    res = await callGenerateContent({
-      apiKey: cleanKey,
-      modelId: activeModel,
-      provider: activeProvider,
-      payload,
-      signal,
-    });
+  // HTTP 500 şema-çözücü hatalarında kullanılacak sadeleştirilmiş JSON yedek isteği
+  const simpleJsonPrompt = `${prompt}\n\nYALNIZCA geçerli bir JSON nesnesi döndür. Zorunlu anahtarlar: {"ogrenci_no":"","adi_soyadi":"","sinif_sube":"","eslesen_no":"","soru_puanlari":[],"toplam_yazili_mi":true,"toplam_metin":"","duzeltme_var":false,"guven":"yuksek","notlar":""}`;
+  const relaxedPayload = {
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { text: simpleJsonPrompt },
+          { inlineData: { mimeType, data: base64 } },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 320,
+      responseMimeType: 'application/json',
+    },
+  };
 
-    // HTTP 429 (Dakikalık ücretsiz hız sınırı) -> Geri sayımla otomatik bekle ve tekrar dene!
-    if (res.status === 429 && attempt < maxRateLimitRetries) {
-      const waitSec = parseRetryDelaySeconds(res.rawText, attempt);
+  const siblingModels = getFailoverSiblingModels(activeModel, activeProvider);
+  let res = null;
+  let lastTransientError = null;
+
+  // Plan:
+  // 0) Birincil model (strict schema)
+  // 1) 500/503/timeout olursa: 0.7 sn sonra kardeş Flash modele anında geç (strict schema)
+  // 2) Hâlâ 500/503/timeout olursa: 1.5 sn sonra birincil modelde sadeleştirilmiş JSON (responseSchema olmadan)
+  // 3) Hâlâ 500/503/timeout olursa: 2.5 sn sonra 2. kardeş modelde sadeleştirilmiş JSON
+  const attemptPlan = [
+    { modelId: activeModel, payload: strictPayload, waitMs: 0 },
+    { modelId: siblingModels[0] || activeModel, payload: strictPayload, waitMs: 700 },
+    { modelId: activeModel, payload: relaxedPayload, waitMs: 1500 },
+    { modelId: siblingModels[1] || siblingModels[0] || activeModel, payload: relaxedPayload, waitMs: 2500 },
+  ];
+
+  let rateLimitRetriesUsed = 0;
+
+  for (let step = 0; step < attemptPlan.length; step++) {
+    const plan = attemptPlan[step];
+    if (plan.waitMs > 0) {
+      if (typeof onRetryWait === 'function') {
+        onRetryWait(Math.ceil(plan.waitMs / 1000), step, attemptPlan.length - 1, 'sunucu');
+      }
+      await sleepWithAbort(plan.waitMs, signal);
+    }
+
+    try {
+      res = await callGenerateContent({
+        apiKey: cleanKey,
+        modelId: plan.modelId,
+        provider: activeProvider,
+        payload: plan.payload,
+        signal,
+      });
+      lastTransientError = null;
+    } catch (err) {
+      // Kullanıcı durdurduysa hemen çık
+      if (signal?.aborted) throw err;
+      lastTransientError = err;
+      // Zaman aşımı veya geçici ağ takılmasında bir sonraki yedek adıma geç
+      if (step + 1 < attemptPlan.length) continue;
+      throw err;
+    }
+
+    if (res.ok) {
+      activeModel = plan.modelId;
+      break;
+    }
+
+    // HTTP 429 (Dakikalık hız sınırı): önce kardeş modele şans ver, yine 429 ise geri sayımla bekle
+    if (res.status === 429 && rateLimitRetriesUsed < maxRateLimitRetries) {
+      rateLimitRetriesUsed++;
+      const waitSec = parseRetryDelaySeconds(res.rawText, rateLimitRetriesUsed - 1);
       for (let rem = waitSec; rem > 0; rem--) {
         if (typeof onRetryWait === 'function') {
-          onRetryWait(rem, attempt + 1, maxRateLimitRetries);
+          onRetryWait(rem, rateLimitRetriesUsed, maxRateLimitRetries, 'kota');
         }
         await sleepWithAbort(1000, signal);
       }
+      step--; // Aynı adımı tekrar dene
       continue;
     }
+
+    // HTTP 500 / 502 / 503 / 504: bir sonraki yedek modele / sadeleştirilmiş şemaya sessizce geç!
+    if (res.status >= 500 && step + 1 < attemptPlan.length) {
+      continue;
+    }
+
+    // 400/401/403/404 gibi kalıcı istemci hatalarında 5xx döngüsünden çıkıp aşağıdaki kurtarmaya geç
     break;
   }
+
+  if (!res && lastTransientError) throw lastTransientError;
+
+  const payload = strictPayload;
 
   // İlk uç nokta 400/401/403/404 verirse diğer uç noktayı (AI Studio <-> Vertex Express) otomatik dene
   if (!res.ok && [400, 401, 403, 404].includes(res.status)) {

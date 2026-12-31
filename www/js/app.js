@@ -94,6 +94,9 @@ const state = {
   localOcrEngine: '', // 'android_mlkit' | 'mac_vision' | ''
   localOcrLabel: '',
   isBusy: false,
+  bgJobs: [],
+  bgWorkerRunning: false,
+  bgStatusText: '',
   lastGradedStudentId: null,
   queueAbortController: null,
   // Modallar
@@ -419,8 +422,10 @@ function renderScanControls() {
 
   $('cameraStatusText').textContent =
     state.scanMode === 'queue' || engine === 'none'
-      ? 'Seri Kuyruk Modu: Kağıtları hızla çekin, sonra tek tıkla okuyun'
-      : `${getActiveEngineLabel(engine)} hazır — çizelgeyi hizalayıp yeşil tuşa basın`;
+      ? 'Kuyruğa Çek Modu: Kağıtları hızla çekin, sonra tek tıkla okuyun'
+      : `${getActiveEngineLabel(engine)} hazır — beklemeden art arda çekebilirsiniz`;
+
+  renderBgStatusBar();
 
   $('guideHintTop').textContent = state.settings.privacyNoNames
     ? 'KVKK Gizlilik Modu: Sadece Öğrenci No ve Puan Çizelgesini çerçeveye alın'
@@ -478,6 +483,43 @@ async function handleShutterClick() {
   await handleCapturedImage(captured, 'camera');
 }
 
+function renderBgStatusBar() {
+  const bar = $('bgStatusBar');
+  if (!bar) return;
+  const activeCount = state.bgJobs.length + (state.bgWorkerRunning ? 1 : 0);
+  const reviewCount = state.pendingReviewBatch.length;
+
+  if (activeCount === 0 && reviewCount === 0) {
+    bar.classList.add('hidden');
+    return;
+  }
+
+  bar.classList.remove('hidden');
+  bar.classList.toggle('has-reviews', reviewCount > 0 && activeCount === 0);
+
+  const leftParts = [];
+  if (activeCount > 0) {
+    leftParts.push(state.bgStatusText || `⏳ ${activeCount} kağıt arka planda okunuyor...`);
+  }
+  if (reviewCount > 0) {
+    leftParts.push(`⚠ ${reviewCount} kağıt onay bekliyor`);
+  }
+
+  bar.innerHTML = `
+    <span>${escapeHtml(leftParts.join('  •  '))}</span>
+    ${reviewCount > 0 ? '<button type="button" id="btnOpenPendingReviews">İncele (' + reviewCount + ')</button>' : ''}
+  `;
+
+  if (reviewCount > 0) {
+    $('btnOpenPendingReviews').addEventListener('click', () => {
+      if (state.reviewContext || state.pendingReviewBatch.length === 0) return;
+      const nextItem = state.pendingReviewBatch.shift();
+      renderBgStatusBar();
+      openReviewModal(nextItem);
+    });
+  }
+}
+
 async function handleCapturedImage(captured, source = 'camera') {
   const engine = resolveActiveOcrEngine();
   const shouldQueue = state.scanMode === 'queue' || engine === 'none';
@@ -503,68 +545,111 @@ async function handleCapturedImage(captured, source = 'camera') {
     return;
   }
 
-  // Anında okuma (Gemini Vision veya cihaz içi OCR)
-  setScanBusy(true, `${getActiveEngineLabel(engine)} el yazısını okuyor...`);
-  try {
-    const outcome = await analyzeSingleImage(captured, state.scanSection, engine, {
-      onRetryWait: (sec, attempt, max) => {
-        setScanBusy(true, `Ücretsiz kota bekleniyor: ${sec} sn (Deneme ${attempt}/${max})...`);
-      },
-    });
-    setScanBusy(false);
+  // BEKLEMEDEN SERİ OKUMA: Kamera kilitlenmez; fotoğraf arka planda okunurken hemen sonraki kağıda geçebilirsiniz!
+  flashGuide('ok');
+  state.bgJobs.push({
+    id: uid('bg'),
+    captured,
+    sectionHint: state.scanSection,
+    engine,
+    source,
+  });
+  renderBgStatusBar();
+  runBackgroundScanWorker();
+}
 
-    if (outcome.evalResult.decision === 'auto_save' && outcome.matchResult.student) {
-      await commitGradedStudent({
-        student: outcome.matchResult.student,
-        scores: outcome.evalResult.scores,
-        writtenTotal: outcome.evalResult.writtenTotal,
-        ocrMeta: outcome.ocrMeta,
-        thumbnail: state.settings.saveThumbnail ? captured.thumbnailDataUrl : null,
-        status: 'graded',
+async function runBackgroundScanWorker() {
+  if (state.bgWorkerRunning) return;
+  state.bgWorkerRunning = true;
+
+  while (state.bgJobs.length > 0) {
+    const job = state.bgJobs.shift();
+    const remainingAfter = state.bgJobs.length;
+    state.bgStatusText =
+      remainingAfter > 0
+        ? `⏳ Okunuyor (+${remainingAfter} sırada)...`
+        : `⏳ ${getActiveEngineLabel(job.engine)} okuyor...`;
+    renderBgStatusBar();
+
+    try {
+      const outcome = await analyzeSingleImage(job.captured, job.sectionHint, job.engine, {
+        onRetryWait: (sec, attempt, max, kind) => {
+          state.bgStatusText =
+            kind === 'sunucu'
+              ? `↻ Yedek modele geçiliyor (${attempt}/${max})...`
+              : `⏳ Ücretsiz kota bekleniyor (${sec} sn)...`;
+          renderBgStatusBar();
+        },
       });
-      flashGuide('ok');
-      feedbackAutoSaved(state.settings);
-      const st = outcome.matchResult.student;
-      showToast(
-        `${st.studentNo} ${st.fullName} — ${outcome.evalResult.computedSum} puan kaydedildi`,
-        'ok',
-        { label: 'Düzenle', onClick: () => openManualEditModal(st.id) },
-        4500
-      );
-    } else {
-      flashGuide('warn');
-      if (outcome.evalResult.decision === 'quick_confirm') {
-        feedbackQuickConfirm(state.settings);
+
+      if (outcome.evalResult.decision === 'auto_save' && outcome.matchResult.student) {
+        await commitGradedStudent({
+          student: outcome.matchResult.student,
+          scores: outcome.evalResult.scores,
+          writtenTotal: outcome.evalResult.writtenTotal,
+          ocrMeta: outcome.ocrMeta,
+          thumbnail: state.settings.saveThumbnail ? job.captured.thumbnailDataUrl : null,
+          status: 'graded',
+        });
+        feedbackAutoSaved(state.settings);
+        const st = outcome.matchResult.student;
+        showToast(
+          `✓ ${st.studentNo} ${st.fullName} — ${outcome.evalResult.computedSum} puan`,
+          'ok',
+          { label: 'Düzenle', onClick: () => openManualEditModal(st.id) },
+          3500
+        );
       } else {
-        feedbackWarning(state.settings);
+        const reviewPayload = {
+          mode: outcome.evalResult.decision,
+          captured: job.captured,
+          geminiData: outcome.geminiData,
+          matchResult: outcome.matchResult,
+          evalResult: outcome.evalResult,
+          queueItemId: null,
+        };
+        if (outcome.evalResult.decision === 'quick_confirm') {
+          feedbackQuickConfirm(state.settings);
+        } else {
+          feedbackWarning(state.settings);
+        }
+
+        // Eğer başka kağıt sırada değilse ve şu an açık modal yoksa anında onay kartını aç;
+        // seri çekim devam ediyorsa kamerayı bölmeden "Onay Bekleyenler" şeridine ekle!
+        if (!state.reviewContext && state.bgJobs.length === 0 && state.activeTab === 'scan') {
+          openReviewModal(reviewPayload);
+        } else {
+          state.pendingReviewBatch.push(reviewPayload);
+          renderBgStatusBar();
+        }
       }
-      openReviewModal({
-        mode: outcome.evalResult.decision,
-        captured,
-        geminiData: outcome.geminiData,
-        matchResult: outcome.matchResult,
-        evalResult: outcome.evalResult,
-        queueItemId: null,
+
+      // Arka arkaya seri çekimlerde Google hız sınırına takılmamak için 0.6 sn yumuşak nefes
+      if (job.engine === 'gemini' && state.bgJobs.length > 0) {
+        await new Promise((r) => setTimeout(r, 600));
+      }
+    } catch (err) {
+      // Tüm otomatik yedek model denemelerine rağmen okunamadıysa fotoğrafı kaybetmeden kuyruğa at!
+      await addToOfflineQueue({
+        examId: state.activeExam.id,
+        sectionHint: job.sectionHint === 'ALL' ? '' : job.sectionHint,
+        imageDataUrl: job.captured.imageDataUrl,
+        thumbnailDataUrl: job.captured.thumbnailDataUrl,
+        source: job.source,
       });
+      state.queue = await listQueueByExam(state.activeExam.id);
+      renderScanControls();
+      feedbackWarning(state.settings);
+      showToast(`${err.message}`, 'warn', {
+        label: 'Kuyruk',
+        onClick: openQueueModal,
+      }, 5000);
     }
-  } catch (err) {
-    setScanBusy(false);
-    // Ağ veya API hatasında fotoğrafı kaybetmeden kuyruğa at!
-    await addToOfflineQueue({
-      examId: state.activeExam.id,
-      sectionHint: state.scanSection === 'ALL' ? '' : state.scanSection,
-      imageDataUrl: captured.imageDataUrl,
-      thumbnailDataUrl: captured.thumbnailDataUrl,
-      source,
-    });
-    state.queue = await listQueueByExam(state.activeExam.id);
-    renderScanControls();
-    feedbackWarning(state.settings);
-    showToast(`${err.message} Fotoğraf kuyruğa güvenle kaydedildi.`, 'warn', {
-      label: 'Kuyruk',
-      onClick: openQueueModal,
-    }, 5500);
   }
+
+  state.bgWorkerRunning = false;
+  state.bgStatusText = '';
+  renderBgStatusBar();
 }
 
 async function analyzeSingleImage(captured, sectionHint = 'ALL', engine = null, options = {}) {
@@ -987,10 +1072,12 @@ function closeReviewModal() {
   $('reviewImageWrap').classList.remove('zoomed');
   $('reviewModal').classList.add('hidden');
   state.reviewContext = null;
-  // Toplu kuyruk onayından bekleyen başka kart varsa sıradakini aç
+  renderBgStatusBar();
+  // Toplu kuyruk veya arka plan onayından bekleyen başka kart varsa sıradakini aç
   if (state.pendingReviewBatch.length > 0) {
     const nextItem = state.pendingReviewBatch.shift();
-    setTimeout(() => openReviewModal(nextItem), 180);
+    renderBgStatusBar();
+    setTimeout(() => openReviewModal(nextItem), 160);
   }
 }
 
@@ -1172,8 +1259,11 @@ async function processOfflineQueue() {
         engine,
         {
           signal: abortCtrl?.signal,
-          onRetryWait: (sec, attempt, max) => {
-            progLabel.textContent = `Ücretsiz kota bekleniyor (${sec} sn) • Kağıt ${i + 1}/${items.length} (${attempt}/${max})`;
+          onRetryWait: (sec, attempt, max, kind) => {
+            progLabel.textContent =
+              kind === 'sunucu'
+                ? `Yedek modele geçiliyor (${attempt}/${max}) • Kağıt ${i + 1}/${items.length}`
+                : `Ücretsiz kota bekleniyor (${sec} sn) • Kağıt ${i + 1}/${items.length} (${attempt}/${max})`;
           },
         }
       );
