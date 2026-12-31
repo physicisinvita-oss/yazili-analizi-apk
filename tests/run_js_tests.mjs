@@ -19,6 +19,7 @@ import {
   isGemmaModel,
   extractJsonFromText,
   isDailyQuotaExhausted,
+  detectProviderFromKey,
 } from '../www/js/gemini_vision.js';
 
 function assert(cond, msg) {
@@ -193,6 +194,10 @@ const parsedGemma = extractJsonFromText('İşte okunan kağıtlar:\n```json\n{"k
 assert(parsedGemma.kagitlar?.[0]?.ogrenci_no === '104', 'extractJsonFromText Gemma düz metninden JSON çıkarabilmeli');
 assert(isDailyQuotaExhausted('Quota exceeded for metric GenerateRequestsPerDayPerProjectPerModel') === true, 'Günlük RPD tespiti çalışmalı');
 assert(isDailyQuotaExhausted('Resource exhausted per minute') === false, 'Dakikalık RPM günlük sanılmamalı');
+assert(detectProviderFromKey('github_pat_123abc') === 'github_models', 'github_pat_ GitHub Models olarak algılanmalı');
+assert(detectProviderFromKey('sk-or-v1-abc') === 'openrouter', 'sk-or- OpenRouter olarak algılanmalı');
+assert(detectProviderFromKey('AIzaSyTest') === 'ai_studio', 'AIza AI Studio olarak algılanmalı');
+assert(detectProviderFromKey('AQ.Ab8Test') === 'vertex_express', 'AQ. Vertex Express olarak algılanmalı');
 
 // 6. Gerçek MEB Çok Sekmeli .xlsx Üretimi (Base64 olarak stdout'a ver -> Python ZIP+xmllint doğrulayacak)
 const xlsxBytes = generateMebAnalysisXlsx(exam, roster, 'ALL');

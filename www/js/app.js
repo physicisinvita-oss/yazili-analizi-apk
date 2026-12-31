@@ -38,6 +38,7 @@ import {
 import { captureCroppedFromVideo, processImageFile, buildExamBatchCollage } from './image_processor.js';
 import {
   GEMINI_MODELS,
+  detectProviderFromKey,
   fetchAvailableGeminiModels,
   readExamSheetWithGemini,
   readExamBatchCollageWithGemini,
@@ -2168,7 +2169,8 @@ function openSettingsModal() {
 function saveSettingsFromModal() {
   const newKey = $('inputApiKey').value.trim();
   if (newKey !== state.settings.apiKey) {
-    state.settings.apiProvider = newKey.startsWith('AIza') ? 'ai_studio' : 'auto';
+    state.settings.apiProvider = detectProviderFromKey(newKey);
+    state.settings.cachedModels = [];
   }
   state.settings.ocrEngine = $('selectOcrEngine').value || 'gemini';
   state.settings.apiKey = newKey;

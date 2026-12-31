@@ -1,18 +1,34 @@
 /**
- * Gemini Vision API + Gemma 3 Multimodal (Yüksek Ücretsiz Kota) + Vertex AI Express (`AQ.`).
- * - Google AI Studio (`AIza...`): gemini-2.5-flash, gemini-2.5-flash-lite + yüksek kotalı gemma-3-27b-it (~14.400/gün!).
- * - Tek kağıt okuma + 6'lı Toplu Kolaj Okuma (1 API isteği = 6 yazılı kağıdı -> 6x kota tasarrufu!).
- * - HTTP 429 (kota) veya 500/503 (yoğunluk) durumunda otomatik olarak kardeş Flash + Gemma 3 modellerine geçer.
+ * Çok Sağlayıcılı Görsel Okuma Motoru:
+ * 1) Google AI Studio (`AIza...`)    -> Gemma 3 27B (~14.400/gün), Gemini 2.5 Flash-Lite, Gemini 2.5 Flash
+ * 2) GitHub Models (`github_pat_...` / `ghp_...`) -> GPT-4.1-mini (150/gün) + GPT-4o-mini (150/gün) + GPT-4.1-nano (150/gün) — 0 Kredi Kartı!
+ * 3) OpenRouter (`sk-or-v1-...`)     -> Ücretsiz Vision modelleri (50/gün × 6 kolaj = 300/gün)
+ * 4) Vertex AI Express (`AQ....`)    -> Gemini 2.5 Flash / Lite
+ *
+ * Tek kağıt + 6'lı Toplu Kolaj Okuma (1 istek = 6 kağıt) ve otomatik 429/500/503 model geçişi destekler.
  */
 
 import { extractBase64Payload } from './image_processor.js';
+import { nativeAndroidHttpPost } from './local_ocr.js';
 
 export const GEMINI_MODELS = [
-  { id: 'gemma-3-27b-it', label: 'Gemma 3 27B Vision (Çok Yüksek Ücretsiz Kota — Önerilen)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Çok Hızlı — 20/gün, 6\'lı Kolajla 120/gün)' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (En Yüksek Doğruluk — 20/gün, 6\'lı Kolajla 120/gün)' },
-  { id: 'gemma-3-12b-it', label: 'Gemma 3 12B Vision (Hızlı & Yüksek Ücretsiz Kota)' },
+  { id: 'gemma-3-27b-it', label: 'Gemma 3 27B Vision (AI Studio — Çok Yüksek Ücretsiz Kota)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Hızlı — 6\'lı Kolajla 120/gün)' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Çok Doğru — 6\'lı Kolajla 120/gün)' },
+  { id: 'gemma-3-12b-it', label: 'Gemma 3 12B Vision (AI Studio — Yüksek Kota)' },
   { id: 'gemini-flash-latest', label: 'Gemini Flash (En Güncel — AI Studio)' },
+];
+
+const GITHUB_MODELS = [
+  { id: 'openai/gpt-4.1-mini', label: 'GitHub — GPT-4.1-mini Vision (150/gün • Kolajla 900/gün)' },
+  { id: 'openai/gpt-4o-mini', label: 'GitHub — GPT-4o-mini Vision (150/gün • Kolajla 900/gün)' },
+  { id: 'openai/gpt-4.1-nano', label: 'GitHub — GPT-4.1-nano Vision (150/gün • En Hızlı)' },
+];
+
+const OPENROUTER_MODELS = [
+  { id: 'openrouter/free', label: 'OpenRouter — Ücretsiz Otomatik Vision (50/gün • Kolajla 300/gün)' },
+  { id: 'google/gemma-3-27b-it:free', label: 'OpenRouter — Gemma 3 27B Vision (Ücretsiz)' },
+  { id: 'qwen/qwen2.5-vl-72b-instruct:free', label: 'OpenRouter — Qwen 2.5 VL 72B (Ücretsiz)' },
 ];
 
 const VERTEX_CANDIDATE_MODELS = [
@@ -24,6 +40,16 @@ const VERTEX_CANDIDATE_MODELS = [
 
 const AI_STUDIO_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const VERTEX_EXPRESS_BASE = 'https://aiplatform.googleapis.com/v1/publishers/google/models';
+const GITHUB_MODELS_URL = 'https://models.github.ai/inference/chat/completions';
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+
+export function detectProviderFromKey(apiKey) {
+  const k = String(apiKey || '').trim();
+  if (/^(github_pat_|ghp_|gho_|ghu_)/i.test(k)) return 'github_models';
+  if (/^sk-or-/i.test(k)) return 'openrouter';
+  if (k.startsWith('AQ.')) return 'vertex_express';
+  return 'ai_studio';
+}
 
 export function normalizeModelId(model) {
   return String(model || '').trim().replace(/^models\//i, '') || 'gemma-3-27b-it';
@@ -42,10 +68,10 @@ function supportsZeroThinkingBudget(modelId) {
 function scoreModelForExamOcr(id) {
   const s = id.toLowerCase();
   if (s === 'gemma-3-27b-it') return 1100;
-  if (s === 'gemini-2.5-flash-lite') return 1050;
-  if (s === 'gemini-2.5-flash') return 1030;
-  if (s === 'gemma-3-12b-it') return 980;
-  if (s === 'gemini-flash-latest') return 960;
+  if (s === 'gemma-3-12b-it') return 1070;
+  if (s === 'gemini-2.5-flash-lite') return 1040;
+  if (s === 'gemini-2.5-flash') return 1020;
+  if (s === 'gemini-flash-latest') return 980;
   const vm = s.match(/gemini-(\d+(?:\.\d+)?)/);
   const ver = vm ? parseFloat(vm[1]) : 1.0;
   let score = ver * 100;
@@ -63,7 +89,6 @@ function isSuitableVisionModel(modelObj) {
   if (!methods.includes('generateContent')) return false;
   const id = normalizeModelId(modelObj?.name || '').toLowerCase();
 
-  // Görsel destekli Gemma 3 (27B / 12B / 4B) modellerine izin ver (1B sadece metindir!)
   const isGemmaVision = /^gemma-3-(27b|12b|4b)-it$/.test(id) || /^gemma-[4-9].*-it$/.test(id);
   const isGemini = id.startsWith('gemini-');
   if (!isGemini && !isGemmaVision) return false;
@@ -75,9 +100,6 @@ function isSuitableVisionModel(modelObj) {
   return !blocked.some((b) => id.includes(b));
 }
 
-/**
- * Gemma 3 gibi düz metin döndüren modellerin yanıtından JSON nesnesini veya dizisini güvenle ayıklar.
- */
 export function extractJsonFromText(rawText) {
   const cleaned = String(rawText || '')
     .trim()
@@ -88,7 +110,6 @@ export function extractJsonFromText(rawText) {
   try {
     return JSON.parse(cleaned);
   } catch {
-    // Metin içinde ilk { ... } veya [ ... ] bloğunu ara
     const firstBrace = cleaned.indexOf('{');
     const firstBracket = cleaned.indexOf('[');
     let start = -1;
@@ -133,9 +154,6 @@ export function parseRetryDelaySeconds(bodyText, attemptIndex = 0) {
   return fallback;
 }
 
-/**
- * 429 yanıtının "günlük kota bitti" (RPD) mi yoksa "dakikalık hız sınırı" (RPM) mı olduğunu tahmin eder.
- */
 export function isDailyQuotaExhausted(bodyText) {
   const txt = String(bodyText || '').toLowerCase();
   return (
@@ -143,7 +161,8 @@ export function isDailyQuotaExhausted(bodyText) {
     txt.includes('per_day') ||
     txt.includes('daily') ||
     txt.includes('requestsperday') ||
-    txt.includes('generaterequestsperday')
+    txt.includes('generaterequestsperday') ||
+    txt.includes('limit: 0')
   );
 }
 
@@ -165,46 +184,52 @@ function sleepWithAbort(ms, signal) {
   });
 }
 
-function friendlyGeminiError(status, bodyText, modelId = '') {
+function friendlyApiError(status, bodyText, modelId = '', provider = 'ai_studio') {
   let apiMsg = '';
   try {
     const parsed = JSON.parse(bodyText);
-    apiMsg = parsed?.error?.message || '';
+    apiMsg = parsed?.error?.message || parsed?.message || '';
   } catch {
     apiMsg = bodyText || '';
   }
-  const detail = apiMsg ? ` (${apiMsg})` : '';
+  const shortDetail = apiMsg ? ` (${apiMsg.slice(0, 140)})` : '';
+
   if (status === 400 && /API key/i.test(apiMsg)) {
-    return 'API anahtarı geçersiz görünüyor. Boşluk olmadan doğru kopyaladığınızdan emin olun.';
+    return 'API anahtarı geçersiz görünüyor. Boşluk olmadan doğru yapıştırdığınızdan emin olun.';
   }
   if (status === 401 || status === 403) {
-    return `API anahtarı yetkisiz veya geçersiz${detail}`;
+    if (provider === 'github_models') {
+      return `GitHub token yetkisiz (Token oluştururken "Models: Read" iznini açmalısınız)${shortDetail}`;
+    }
+    return `API anahtarı yetkisiz veya geçersiz${shortDetail}`;
   }
   if (status === 404) {
-    return `"${modelId || 'Seçili'}" modeli bu anahtarda bulunamadı${detail}`;
+    return `"${modelId || 'Seçili'}" modeli bulunamadı${shortDetail}`;
   }
   if (status === 429) {
-    return `Kota sınırına ulaşıldı (${modelId}). Yüksek ücretsiz kotalı "Gemma 3 27B Vision" veya 6'lı Kolaj modunu kullanın${detail}`;
+    return `Kota sınırına ulaşıldı (${modelId})${shortDetail}`;
   }
   if (status >= 500) {
-    return `Google sunucusu geçici olarak yoğun (${status}). Otomatik yedek denemeler de yanıt vermedi${detail}`;
+    return `Sunucu geçici olarak yoğun (${status})${shortDetail}`;
   }
-  return `Google API hatası (${status})${detail}`;
+  return `API hatası (${status})${shortDetail}`;
 }
 
-/**
- * Bir model 429 (günlük kota) veya 500/503 verdiğinde anında geçilebilecek yedek modelleri döndürür.
- * AI Studio'da yüksek kotalı Gemma 3 27B / 12B modelleri de otomatik yedek zincirine dahildir!
- */
 export function getFailoverSiblingModels(primaryModel, provider = 'ai_studio', cachedModels = []) {
   const clean = normalizeModelId(primaryModel);
+  if (provider === 'github_models') {
+    return GITHUB_MODELS.map((m) => m.id).filter((id) => id !== clean);
+  }
+  if (provider === 'openrouter') {
+    return OPENROUTER_MODELS.map((m) => m.id).filter((id) => id !== clean);
+  }
   const defaults = provider === 'vertex_express'
     ? ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash']
-    : ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemma-3-27b-it', 'gemma-3-12b-it', 'gemini-flash-latest'];
+    : ['gemma-3-27b-it', 'gemma-3-12b-it', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-latest'];
 
   const liveGood = (Array.isArray(cachedModels) ? cachedModels : [])
     .map((m) => normalizeModelId(typeof m === 'string' ? m : m?.id))
-    .filter((id) => id && (id.toLowerCase().includes('flash') || /^gemma-3-(27b|12b)-it$/i.test(id)));
+    .filter((id) => id && (id.toLowerCase().includes('flash') || /^gemma-3-(27b|12b|4b)-it$/i.test(id)));
 
   const seen = new Set([clean]);
   const out = [];
@@ -216,7 +241,56 @@ export function getFailoverSiblingModels(primaryModel, provider = 'ai_studio', c
   return out;
 }
 
-async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback = false, timeoutMs = 24000 }) {
+/**
+ * Akıllı HTTP POST:
+ * - Android APK'da GitHub Models / Vertex için doğrudan yerel Java HTTP (sıfır CORS!).
+ * - Mac yerel sunucuda CORS gereken adreslerde `/api/vertex-proxy` üzerinden gider.
+ * - Normal webde standart tarayıcı fetch (24 sn zaman aşımı).
+ */
+async function postJsonSmart({
+  targetUrl,
+  payload,
+  headers = {},
+  signal,
+  preferNativeOrProxy = false,
+  timeoutMs = 24000,
+}) {
+  // 1) Android APK yerel HTTP (CORS yok!)
+  if (preferNativeOrProxy) {
+    try {
+      const nativeRes = await nativeAndroidHttpPost({ url: targetUrl, headers, payload });
+      if (nativeRes && typeof nativeRes.status === 'number') {
+        return {
+          ok: Boolean(nativeRes.ok),
+          status: nativeRes.status,
+          rawText: String(nativeRes.rawText || ''),
+          viaProxy: true,
+        };
+      }
+    } catch {
+      // Android değilse veya hata varsa devam et
+    }
+  }
+
+  // 2) Mac yerel sunucu proxy (GitHub Models tarayıcı CORS'unu aşmak için doğrudan proxy dene)
+  if (preferNativeOrProxy && typeof window !== 'undefined' && /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(window.location.origin)) {
+    try {
+      const proxyResp = await fetch('./api/vertex-proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: targetUrl, headers, payload }),
+        signal,
+      });
+      if (proxyResp.status !== 404) {
+        const rawText = await proxyResp.text();
+        return { ok: proxyResp.ok, status: proxyResp.status, rawText, viaProxy: true };
+      }
+    } catch {
+      // Proxy çalışmıyorsa normal fetch dene
+    }
+  }
+
+  // 3) Standart tarayıcı fetch + zaman aşımı
   const timeoutCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let timedOut = false;
   const timer = timeoutCtrl
@@ -238,7 +312,7 @@ async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback
   try {
     const resp = await fetch(targetUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(payload),
       signal: activeSignal,
     });
@@ -249,19 +323,8 @@ async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback
       throw new Error('Sunucu 24 saniyede yanıt vermedi (zaman aşımı).');
     }
     if (err.name === 'AbortError') throw new Error('İşlem kullanıcı tarafından durduruldu.');
-    if (useLocalProxyFallback && typeof window !== 'undefined') {
-      try {
-        const proxyResp = await fetch('./api/vertex-proxy', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: targetUrl, payload }),
-          signal,
-        });
-        const rawText = await proxyResp.text();
-        return { ok: proxyResp.ok, status: proxyResp.status, rawText, viaProxy: true };
-      } catch {
-        // Proxy yok
-      }
+    if (preferNativeOrProxy) {
+      throw new Error('GitHub Models tarayıcı CORS engeline takıldı — Android APK veya Mac yerel başlatıcı (baslat_yerel.command) içinde doğrudan çalışır.');
     }
     throw new Error('İnternet bağlantısı kurulamadı. Fotoğraf çevrimdışı kuyruğa alınabilir.');
   } finally {
@@ -270,13 +333,12 @@ async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback
   }
 }
 
-function adaptPayloadForModel(modelId, payload, plainTextMode = false) {
+function adaptGooglePayloadForModel(modelId, payload, plainTextMode = false) {
   const cleanId = normalizeModelId(modelId);
   const gemma = isGemmaModel(cleanId);
   const genCfg = { ...(payload.generationConfig || {}) };
 
   if (gemma || plainTextMode) {
-    // Gemma 3 modelleri responseMimeType / responseSchema / thinkingConfig desteklemez!
     delete genCfg.responseMimeType;
     delete genCfg.responseSchema;
     delete genCfg.thinkingConfig;
@@ -284,33 +346,60 @@ function adaptPayloadForModel(modelId, payload, plainTextMode = false) {
     genCfg.thinkingConfig = { thinkingBudget: 0 };
   }
 
-  return {
-    ...payload,
-    generationConfig: genCfg,
-  };
+  return { ...payload, generationConfig: genCfg };
 }
 
-async function callGenerateContent({ apiKey, modelId, provider = 'ai_studio', payload, plainTextMode = false, signal }) {
+async function callOpenAICompatible({ apiKey, modelId, provider, prompt, imageDataUrl, maxTokens = 450, signal }) {
+  const targetUrl = provider === 'github_models' ? GITHUB_MODELS_URL : OPENROUTER_URL;
+  const headers = { Authorization: `Bearer ${apiKey}` };
+  if (provider === 'openrouter') {
+    headers['X-Title'] = 'Yazili Puan Analiz';
+  }
+
+  const contentParts = [{ type: 'text', text: prompt }];
+  if (imageDataUrl) {
+    contentParts.push({
+      type: 'image_url',
+      image_url: { url: imageDataUrl, detail: 'high' },
+    });
+  }
+
+  const payload = {
+    model: modelId,
+    temperature: 0,
+    max_tokens: maxTokens,
+    messages: [{ role: 'user', content: contentParts }],
+  };
+
+  return postJsonSmart({
+    targetUrl,
+    payload,
+    headers,
+    signal,
+    preferNativeOrProxy: provider === 'github_models',
+  });
+}
+
+async function callGoogleGenerateContent({ apiKey, modelId, provider = 'ai_studio', payload, plainTextMode = false, signal }) {
   const cleanId = normalizeModelId(modelId);
   const base = provider === 'vertex_express' ? VERTEX_EXPRESS_BASE : AI_STUDIO_BASE;
   const targetUrl = `${base}/${encodeURIComponent(cleanId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const reqPayload = adaptPayloadForModel(cleanId, payload, plainTextMode);
+  const reqPayload = adaptGooglePayloadForModel(cleanId, payload, plainTextMode);
   let result = await postJsonSmart({
     targetUrl,
     payload: reqPayload,
     signal,
-    useLocalProxyFallback: provider === 'vertex_express',
+    preferNativeOrProxy: provider === 'vertex_express',
   });
 
-  // Model thinkingConfig veya JSON mode'u 400 ile reddederse düz metin JSON moduyla anında tekrar dene
   if (result.status === 400 && /(thinking|json mode|response_mime_type|response_schema)/i.test(result.rawText || '')) {
-    const safePayload = adaptPayloadForModel(cleanId, payload, true);
+    const safePayload = adaptGooglePayloadForModel(cleanId, payload, true);
     result = await postJsonSmart({
       targetUrl,
       payload: safePayload,
       signal,
-      useLocalProxyFallback: provider === 'vertex_express',
+      preferNativeOrProxy: provider === 'vertex_express',
     });
   }
 
@@ -321,6 +410,14 @@ export async function fetchAvailableGeminiModels(apiKey) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) {
     throw new Error('Önce API anahtarınızı girin.');
+  }
+
+  const detected = detectProviderFromKey(cleanKey);
+  if (detected === 'github_models') {
+    return { provider: 'github_models', models: GITHUB_MODELS };
+  }
+  if (detected === 'openrouter') {
+    return { provider: 'openrouter', models: OPENROUTER_MODELS };
   }
 
   const url = `${AI_STUDIO_BASE}?key=${encodeURIComponent(cleanKey)}&pageSize=100`;
@@ -336,7 +433,7 @@ export async function fetchAvailableGeminiModels(apiKey) {
     if (cleanKey.startsWith('AQ.') && [400, 401, 403, 404].includes(resp.status)) {
       return { provider: 'vertex_express', models: VERTEX_CANDIDATE_MODELS };
     }
-    throw new Error(friendlyGeminiError(resp.status, rawText, ''));
+    throw new Error(friendlyApiError(resp.status, rawText, '', 'ai_studio'));
   }
 
   let data;
@@ -490,16 +587,23 @@ function normalizeParsedSheet(parsed, privacyNoNames = false) {
   };
 }
 
-/**
- * Ortak akıllı yürütücü: 429 günlük kota veya 500/503 yoğunlukta otomatik olarak
- * kardeş Flash + yüksek kotalı Gemma 3 27B/12B modellerine geçiş yapar.
- */
-async function executeWithSmartFailover({
+function extractTextFromProviderResponse(rawText, provider) {
+  const data = JSON.parse(rawText);
+  if (provider === 'github_models' || provider === 'openrouter') {
+    return data?.choices?.[0]?.message?.content || '';
+  }
+  return data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+}
+
+async function executeVisionRequestWithFailover({
   apiKey,
   model,
   apiProvider,
   cachedModels,
-  payload,
+  prompt,
+  imageDataUrl,
+  maxTokens,
+  responseSchema,
   maxRateLimitRetries = 2,
   onRetryWait,
   onModelResolved,
@@ -507,19 +611,50 @@ async function executeWithSmartFailover({
 }) {
   const cleanKey = String(apiKey || '').trim();
   if (!cleanKey) {
-    throw new Error('Gemini API anahtarı girilmemiş. Sağ üstteki Ayarlar simgesinden ekleyin.');
+    throw new Error('API anahtarı girilmemiş. Sağ üstteki Ayarlar simgesinden ekleyin.');
   }
 
-  let activeProvider = apiProvider === 'vertex_express' || apiProvider === 'ai_studio'
-    ? apiProvider
-    : (cleanKey.startsWith('AQ.') ? 'vertex_express' : 'ai_studio');
+  const keyProvider = detectProviderFromKey(cleanKey);
+  let activeProvider =
+    keyProvider === 'github_models' || keyProvider === 'openrouter'
+      ? keyProvider
+      : (apiProvider === 'vertex_express' || apiProvider === 'ai_studio' ? apiProvider : keyProvider);
+
   let activeModel = normalizeModelId(model);
-  if (activeProvider === 'vertex_express' && (activeModel === 'gemini-flash-latest' || isGemmaModel(activeModel))) {
+  if (activeProvider === 'github_models' && !GITHUB_MODELS.some((m) => m.id === activeModel)) {
+    activeModel = GITHUB_MODELS[0].id;
+  } else if (activeProvider === 'openrouter' && !activeModel.includes('/')) {
+    activeModel = OPENROUTER_MODELS[0].id;
+  } else if (activeProvider === 'vertex_express' && (activeModel === 'gemini-flash-latest' || isGemmaModel(activeModel) || activeModel.includes('/'))) {
     activeModel = 'gemini-2.5-flash-lite';
+  } else if (activeProvider === 'ai_studio' && activeModel.includes('/')) {
+    activeModel = 'gemma-3-27b-it';
   }
 
   const siblings = getFailoverSiblingModels(activeModel, activeProvider, cachedModels);
-  const candidateModels = [activeModel, ...siblings].slice(0, 5);
+  const candidateModels = [activeModel, ...siblings].slice(0, 6);
+
+  let googlePayload = null;
+  if (activeProvider === 'ai_studio' || activeProvider === 'vertex_express') {
+    const { mimeType, base64 } = extractBase64Payload(imageDataUrl);
+    googlePayload = {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: prompt },
+            { inlineData: { mimeType, data: base64 } },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0,
+        maxOutputTokens: maxTokens,
+        responseMimeType: 'application/json',
+        responseSchema,
+      },
+    };
+  }
 
   let lastRes = null;
   let lastErr = null;
@@ -531,36 +666,44 @@ async function executeWithSmartFailover({
       if (typeof onRetryWait === 'function') {
         onRetryWait(1, idx, candidateModels.length - 1, 'yedek_model', tryModel);
       }
-      await sleepWithAbort(500, signal);
+      await sleepWithAbort(450, signal);
     }
 
     try {
-      const res = await callGenerateContent({
-        apiKey: cleanKey,
-        modelId: tryModel,
-        provider: activeProvider,
-        payload,
-        plainTextMode: isGemmaModel(tryModel),
-        signal,
-      });
+      let res;
+      if (activeProvider === 'github_models' || activeProvider === 'openrouter') {
+        res = await callOpenAICompatible({
+          apiKey: cleanKey,
+          modelId: tryModel,
+          provider: activeProvider,
+          prompt,
+          imageDataUrl,
+          maxTokens,
+          signal,
+        });
+      } else {
+        res = await callGoogleGenerateContent({
+          apiKey: cleanKey,
+          modelId: tryModel,
+          provider: activeProvider,
+          payload: googlePayload,
+          plainTextMode: isGemmaModel(tryModel),
+          signal,
+        });
+      }
+
       lastRes = res;
       lastErr = null;
 
       if (res.ok) {
-        // Yedek modele başarılı geçiş olduysa (örn. günlük 20 kota bitince Gemma 3 27B'ye geçtiyse) bildir!
         if (tryModel !== activeModel && typeof onModelResolved === 'function') {
           onModelResolved(tryModel, null, activeProvider);
         }
-        return { res, resolvedModel: tryModel };
+        return { text: extractTextFromProviderResponse(res.rawText, activeProvider), resolvedModel: tryModel };
       }
 
-      // HTTP 429: Günlük kota (RPD) bittiyse beklemeden anında sonraki modele (ör. Gemma 3 27B'ye!) geç!
       if (res.status === 429) {
-        if (isDailyQuotaExhausted(res.rawText)) {
-          continue; // Anında sonraki yüksek kotalı modele atla!
-        }
-        // Dakikalık hız sınırı (RPM): başka model varsa ona geç, yoksa geri sayımla bekle
-        if (idx + 1 < candidateModels.length) {
+        if (isDailyQuotaExhausted(res.rawText) || idx + 1 < candidateModels.length) {
           continue;
         }
         if (rpmWaitsUsed < maxRateLimitRetries) {
@@ -572,51 +715,31 @@ async function executeWithSmartFailover({
             }
             await sleepWithAbort(1000, signal);
           }
-          idx--; // Aynı modeli tekrar dene
+          idx--;
           continue;
         }
         continue;
       }
 
-      // HTTP 500/502/503/504 veya 404: sonraki modele geç; 500 ise önce düz JSON dene
-      if (res.status === 500 && !isGemmaModel(tryModel)) {
-        const relaxedRes = await callGenerateContent({
+      if (res.status === 500 && activeProvider === 'ai_studio' && !isGemmaModel(tryModel)) {
+        const relaxedRes = await callGoogleGenerateContent({
           apiKey: cleanKey,
           modelId: tryModel,
           provider: activeProvider,
-          payload,
+          payload: googlePayload,
           plainTextMode: true,
           signal,
         });
         if (relaxedRes.ok) {
-          return { res: relaxedRes, resolvedModel: tryModel };
+          return { text: extractTextFromProviderResponse(relaxedRes.rawText, activeProvider), resolvedModel: tryModel };
         }
         lastRes = relaxedRes;
       }
+
       if (res.status >= 500 || res.status === 404) {
         continue;
       }
-
-      // 401/403 -> diğer provider'ı bir kez dene
-      if ([400, 401, 403].includes(res.status)) {
-        const altProvider = activeProvider === 'vertex_express' ? 'ai_studio' : 'vertex_express';
-        const altModel = altProvider === 'vertex_express' ? 'gemini-2.5-flash-lite' : 'gemma-3-27b-it';
-        const altRes = await callGenerateContent({
-          apiKey: cleanKey,
-          modelId: altModel,
-          provider: altProvider,
-          payload,
-          plainTextMode: isGemmaModel(altModel),
-          signal,
-        });
-        if (altRes.ok) {
-          if (typeof onModelResolved === 'function') {
-            onModelResolved(altModel, null, altProvider);
-          }
-          return { res: altRes, resolvedModel: altModel };
-        }
-        break;
-      }
+      break;
     } catch (err) {
       if (signal?.aborted) throw err;
       lastErr = err;
@@ -626,7 +749,7 @@ async function executeWithSmartFailover({
   }
 
   if (lastRes && !lastRes.ok) {
-    throw new Error(friendlyGeminiError(lastRes.status, lastRes.rawText, activeModel));
+    throw new Error(friendlyApiError(lastRes.status, lastRes.rawText, activeModel, activeProvider));
   }
   throw lastErr || new Error('Model yanıt vermedi.');
 }
@@ -645,53 +768,29 @@ export async function readExamSheetWithGemini({
   signal,
   onModelResolved,
 }) {
-  const { mimeType, base64 } = extractBase64Payload(imageDataUrl);
   const prompt = buildExamReadPrompt(exam, rosterHintList, privacyNoNames);
-
-  const payload = {
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          { text: prompt },
-          { inlineData: { mimeType, data: base64 } },
-        ],
-      },
-    ],
-    generationConfig: {
-      temperature: 0,
-      maxOutputTokens: 380,
-      responseMimeType: 'application/json',
-      responseSchema: READ_RESPONSE_SCHEMA,
-    },
-  };
-
-  const { res } = await executeWithSmartFailover({
+  const { text } = await executeVisionRequestWithFailover({
     apiKey,
     model,
     apiProvider,
     cachedModels,
-    payload,
+    prompt,
+    imageDataUrl,
+    maxTokens: 400,
+    responseSchema: READ_RESPONSE_SCHEMA,
     maxRateLimitRetries,
     onRetryWait,
     onModelResolved,
     signal,
   });
 
-  const data = JSON.parse(res.rawText);
-  const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!candidateText) {
-    const finish = data?.candidates?.[0]?.finishReason || 'Bilinmiyor';
-    throw new Error(`Model boş yanıt döndürdü (Neden: ${finish}). Fotoğrafı daha net çekip deneyin.`);
+  if (!text) {
+    throw new Error('Model boş yanıt döndürdü. Fotoğrafı daha net çekip deneyin.');
   }
-
-  const parsed = extractJsonFromText(candidateText);
+  const parsed = extractJsonFromText(text);
   return normalizeParsedSheet(parsed, privacyNoNames);
 }
 
-/**
- * 2-6 adet kağıdı tek kolaj görselinde TEK API isteğiyle okur (6x kota tasarrufu!).
- */
 export async function readExamBatchCollageWithGemini({
   apiKey,
   model = 'gemma-3-27b-it',
@@ -706,52 +805,31 @@ export async function readExamBatchCollageWithGemini({
   signal,
   onModelResolved,
 }) {
-  const { mimeType, base64 } = extractBase64Payload(collageDataUrl);
   const prompt = buildCollageBatchPrompt(exam, sheetCount, rosterHintList, privacyNoNames);
-
-  const payload = {
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          { text: prompt },
-          { inlineData: { mimeType, data: base64 } },
-        ],
-      },
-    ],
-    generationConfig: {
-      temperature: 0,
-      maxOutputTokens: Math.max(900, sheetCount * 240),
-      responseMimeType: 'application/json',
-      responseSchema: COLLAGE_RESPONSE_SCHEMA,
-    },
-  };
-
-  const { res } = await executeWithSmartFailover({
+  const { text } = await executeVisionRequestWithFailover({
     apiKey,
     model,
     apiProvider,
     cachedModels,
-    payload,
+    prompt,
+    imageDataUrl: collageDataUrl,
+    maxTokens: Math.max(950, sheetCount * 240),
+    responseSchema: COLLAGE_RESPONSE_SCHEMA,
     maxRateLimitRetries: 2,
     onRetryWait,
     onModelResolved,
     signal,
   });
 
-  const data = JSON.parse(res.rawText);
-  const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!candidateText) {
+  if (!text) {
     throw new Error('Toplu kolaj yanıtı boş döndü.');
   }
-
-  const parsed = extractJsonFromText(candidateText);
+  const parsed = extractJsonFromText(text);
   const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.kagitlar) ? parsed.kagitlar : null);
   if (!arr || arr.length === 0) {
     throw new Error('Kolaj yanıtında kağıt dizisi bulunamadı.');
   }
 
-  // sira (1..sheetCount) alanına göre hizala
   const out = new Array(sheetCount).fill(null);
   arr.forEach((item, i) => {
     const pos = Number.isInteger(item?.sira) && item.sira >= 1 && item.sira <= sheetCount ? item.sira - 1 : i;
@@ -768,18 +846,66 @@ export async function testGeminiConnection(apiKey, model = 'gemma-3-27b-it') {
     return { ok: false, message: 'Lütfen önce API anahtarınızı yapıştırın.', models: [] };
   }
 
+  const t0 = performance.now();
+  const keyProvider = detectProviderFromKey(cleanKey);
+
+  // 1) GitHub Models (`github_pat_...` / `ghp_...`) veya OpenRouter (`sk-or-...`)
+  if (keyProvider === 'github_models' || keyProvider === 'openrouter') {
+    const modelsList = keyProvider === 'github_models' ? GITHUB_MODELS : OPENROUTER_MODELS;
+    const reqModel = modelsList.some((m) => m.id === model) ? model : modelsList[0].id;
+    const candidates = [reqModel, ...modelsList.map((m) => m.id).filter((id) => id !== reqModel)];
+    const errors = [];
+
+    for (const cand of candidates) {
+      try {
+        const res = await callOpenAICompatible({
+          apiKey: cleanKey,
+          modelId: cand,
+          provider: keyProvider,
+          prompt: 'Sadece OK yaz.',
+          imageDataUrl: null,
+          maxTokens: 12,
+        });
+        if (res.ok) {
+          const ms = Math.round(performance.now() - t0);
+          const lbl = keyProvider === 'github_models' ? 'GitHub Models (150+150/gün Ücretsiz)' : 'OpenRouter (Ücretsiz)';
+          return {
+            ok: true,
+            message: `Bağlantı başarılı! ${lbl} • ${cand} (${ms} ms)`,
+            models: modelsList,
+            resolvedModel: cand,
+            resolvedProvider: keyProvider,
+          };
+        }
+        errors.push(`${cand}: HTTP ${res.status}`);
+        if (res.status === 401 || res.status === 403) {
+          return {
+            ok: false,
+            message: friendlyApiError(res.status, res.rawText, cand, keyProvider),
+            models: modelsList,
+          };
+        }
+      } catch (err) {
+        return { ok: false, message: err.message, models: modelsList };
+      }
+    }
+    return {
+      ok: false,
+      message: `Modeller yanıt vermedi (${errors.join(' • ')})`,
+      models: modelsList,
+    };
+  }
+
+  // 2) Google AI Studio (`AIza...`) veya Vertex AI Express (`AQ....`)
   const testPayload = {
     contents: [{ role: 'user', parts: [{ text: 'Sadece OK yaz.' }] }],
     generationConfig: { maxOutputTokens: 12, temperature: 0 },
   };
-
-  const t0 = performance.now();
   const requestedModel = normalizeModelId(model);
+  // AIza... kesin AI Studio'dur; Vertex'e boşuna düşüp hata mesajını bozma!
+  const tryOrder = cleanKey.startsWith('AQ.') ? ['vertex_express', 'ai_studio'] : ['ai_studio'];
 
-  const tryOrder = cleanKey.startsWith('AQ.')
-    ? ['vertex_express', 'ai_studio']
-    : ['ai_studio', 'vertex_express'];
-
+  const perModelLog = [];
   let lastErrorMsg = '';
   let discoveredModels = [];
 
@@ -801,19 +927,30 @@ export async function testGeminiConnection(apiKey, model = 'gemma-3-27b-it') {
     }
 
     const candidates = [];
+    const pushIfNew = (id) => {
+      if (id && !candidates.includes(id)) candidates.push(id);
+    };
+
     const reqClean = provider === 'vertex_express' && (requestedModel === 'gemini-flash-latest' || isGemmaModel(requestedModel))
       ? 'gemini-2.5-flash-lite'
       : requestedModel;
     if (modelsForProvider.some((m) => m.id === reqClean)) {
-      candidates.push(reqClean);
+      pushIfNew(reqClean);
     }
-    for (const m of modelsForProvider.slice(0, 5)) {
-      if (!candidates.includes(m.id)) candidates.push(m.id);
+
+    // AI Studio'da yüksek kotalı Gemma 3 modellerini HER ZAMAN mutlaka test listesine koy!
+    if (provider === 'ai_studio') {
+      for (const mustTry of ['gemma-3-27b-it', 'gemma-3-12b-it', 'gemini-2.5-flash-lite', 'gemini-2.5-flash']) {
+        if (modelsForProvider.some((m) => m.id === mustTry)) pushIfNew(mustTry);
+      }
+    }
+    for (const m of modelsForProvider.slice(0, 6)) {
+      pushIfNew(m.id);
     }
 
     for (const candModel of candidates) {
       try {
-        const res = await callGenerateContent({
+        const res = await callGoogleGenerateContent({
           apiKey: cleanKey,
           modelId: candModel,
           provider,
@@ -832,7 +969,8 @@ export async function testGeminiConnection(apiKey, model = 'gemma-3-27b-it') {
             resolvedProvider: provider,
           };
         }
-        lastErrorMsg = friendlyGeminiError(res.status, res.rawText, candModel);
+        perModelLog.push(`${candModel}: ${res.status}`);
+        lastErrorMsg = friendlyApiError(res.status, res.rawText, candModel, provider);
         if (res.status === 401 || res.status === 403) break;
       } catch (err) {
         lastErrorMsg = err.message;
@@ -841,9 +979,10 @@ export async function testGeminiConnection(apiKey, model = 'gemma-3-27b-it') {
     }
   }
 
+  const diag = perModelLog.length > 0 ? ` [${perModelLog.join(', ')}]` : '';
   return {
     ok: false,
-    message: lastErrorMsg || 'Bağlantı başarısız. API anahtarınızı kontrol edin.',
+    message: `${lastErrorMsg || 'Bağlantı başarısız.'}${diag}`,
     models: discoveredModels,
   };
 }

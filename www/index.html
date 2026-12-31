@@ -568,9 +568,9 @@
           <div id="macVisionStatusBadge" class="tiny-muted mt-xs"></div>
 
           <label class="field mt-sm">
-            <span>Gemini API Anahtarı (Ücretsiz Google AI Studio — AIza...)</span>
+            <span>API Anahtarı (AI Studio AIza... / GitHub Models github_pat_... / OpenRouter)</span>
             <div class="input-with-btn">
-              <input id="inputApiKey" type="password" class="text-input" placeholder="AIzaSy... veya AQ...." autocomplete="off" />
+              <input id="inputApiKey" type="password" class="text-input" placeholder="github_pat_... veya AIzaSy..." autocomplete="off" />
               <button id="btnToggleKeyVis" class="btn btn-secondary btn-sm" type="button">Göster</button>
             </div>
           </label>
@@ -585,16 +585,16 @@
 
           <div class="row-inline wrap gap-xs mt-sm">
             <button id="btnTestGemini" class="btn btn-primary btn-sm" type="button">Bağlantıyı Test Et</button>
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">Ücretsiz Anahtar Al</a>
+            <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">GitHub Token (300/gün)</a>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">AI Studio Anahtar</a>
           </div>
           <div id="geminiTestResult" class="tiny-muted mt-xs"></div>
 
           <details class="guide-details mt-sm">
-            <summary>Arkadaşınız / Zümreniz İçin 30 Saniyede Ücretsiz Kurulum (3 Adım)</summary>
+            <summary>Ücretsiz Yüksek Kotalı Anahtar Nasıl Alınır? (GitHub 300/gün — Kredi Kartsız!)</summary>
             <ol class="guide-steps">
-              <li>Yukarıdaki <strong>"Ücretsiz Anahtar Al"</strong> butonuna dokunup kendi Gmail hesabınızla giriş yapın (kredi kartı gerekmez).</li>
-              <li><strong>"Create API key"</strong> butonuna basın ve <code>AIza...</code> ile başlayan anahtarı kopyalayın.</li>
-              <li>Yukarıdaki kutuya yapıştırıp <strong>"Bağlantıyı Test Et"</strong> butonuna basın. Her öğretmenin kendi ücretsiz kotası ve kendi verisi sadece kendi cihazında kalır.</li>
+              <li><strong>Önerilen (GitHub Models — günde 300+ istek, 6'lı kolajla 1.800 kağıt!):</strong> <strong>"GitHub Token (300/gün)"</strong> butonuna basın → <em>Account permissions → Models → Read-only</em> seçin → <strong>Generate token</strong> → <code>github_pat_...</code> kodunu yukarıya yapıştırıp <strong>Bağlantıyı Test Et</strong> deyin.</li>
+              <li><strong>Google AI Studio:</strong> <code>AIza...</code> anahtarınızla <strong>Gemma 3 27B Vision</strong> modelini veya 6'lı Kolaj modunu kullanabilirsiniz.</li>
             </ol>
           </details>
         </div>

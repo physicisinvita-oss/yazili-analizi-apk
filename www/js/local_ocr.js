@@ -19,6 +19,19 @@ export function isAndroidNativeApp() {
 }
 
 /**
+ * Android APK içinde tarayıcı CORS engeline takılmadan izinli AI API'lere (GitHub Models vb.) POST atar.
+ */
+export async function nativeAndroidHttpPost({ url, headers = {}, payload }) {
+  const plugin = getAndroidExamOcrPlugin();
+  if (!plugin || typeof plugin.httpPost !== 'function') return null;
+  return plugin.httpPost({
+    url,
+    headers,
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
  * Cihaz içi çevrimdışı OCR durumunu kontrol eder (önce Android ML Kit, sonra Mac Apple Vision).
  */
 export async function checkLocalOcrStatus() {

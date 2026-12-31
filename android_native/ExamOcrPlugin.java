@@ -33,9 +33,18 @@ import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -220,6 +229,87 @@ public class ExamOcrPlugin extends Plugin {
                 call.resolve(ret);
             } catch (Exception e) {
                 call.reject("Dosya kaydetme hatası: " + e.getMessage());
+            }
+        });
+    }
+
+    private static final Set<String> ALLOWED_HTTP_HOSTS = new HashSet<>(Arrays.asList(
+        "models.github.ai",
+        "openrouter.ai",
+        "generativelanguage.googleapis.com",
+        "aiplatform.googleapis.com"
+    ));
+
+    /**
+     * Android APK içinde tarayıcı CORS kısıtına takılmadan izinli AI API uç noktalarına POST atar
+     * (özellikle GitHub Models GPT-4.1-mini / GPT-4o-mini ve Vertex Express için).
+     */
+    @PluginMethod
+    public void httpPost(PluginCall call) {
+        final String targetUrl = call.getString("url", "");
+        final String bodyStr = call.getString("body", "{}");
+        final JSObject headersObj = call.getObject("headers", new JSObject());
+
+        if (targetUrl == null || targetUrl.isEmpty()) {
+            call.reject("Hedef URL boş.");
+            return;
+        }
+
+        executor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(targetUrl);
+                String host = url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.ROOT);
+                if (!"https".equalsIgnoreCase(url.getProtocol()) || !ALLOWED_HTTP_HOSTS.contains(host)) {
+                    call.reject("İzin verilmeyen hedef adres: " + host);
+                    return;
+                }
+
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(28000);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+
+                if (headersObj != null) {
+                    java.util.Iterator<String> keys = headersObj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        String v = headersObj.optString(k, "");
+                        if (!k.isEmpty() && !v.isEmpty()) {
+                            conn.setRequestProperty(k, v);
+                        }
+                    }
+                }
+
+                byte[] outBytes = bodyStr.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(outBytes);
+                    os.flush();
+                }
+
+                int status = conn.getResponseCode();
+                InputStream is = (status >= 200 && status < 400) ? conn.getInputStream() : conn.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (is != null) {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) {
+                            sb.append(line);
+                        }
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("status", status);
+                ret.put("ok", status >= 200 && status < 300);
+                ret.put("rawText", sb.toString());
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Ağ hatası: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
             }
         });
     }

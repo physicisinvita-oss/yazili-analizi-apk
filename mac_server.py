@@ -120,24 +120,33 @@ class AppHandler(SimpleHTTPRequestHandler):
             self.send_json(500, {"error": f"Mac Vision işleme hatası: {exc}"})
 
     def handle_vertex_proxy(self):
-        """Yalnızca Google aiplatform/generativelanguage API adresleri için CORS köprüsü."""
+        """Yalnızca izinli AI API adresleri (Google / GitHub Models / OpenRouter) için CORS köprüsü."""
         try:
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode("utf-8"))
             target_url = str(body.get("url", ""))
             payload = body.get("payload", {})
+            extra_headers = body.get("headers") or {}
             parsed = urlparse(target_url)
             if parsed.scheme != "https" or parsed.hostname not in (
                 "aiplatform.googleapis.com",
                 "generativelanguage.googleapis.com",
+                "models.github.ai",
+                "openrouter.ai",
             ):
                 self.send_json(403, {"error": "İzin verilmeyen hedef adres."})
                 return
 
+            req_headers = {"Content-Type": "application/json"}
+            if isinstance(extra_headers, dict):
+                for k, v in extra_headers.items():
+                    if str(k).lower() in ("authorization", "x-goog-api-key", "http-referer", "x-title"):
+                        req_headers[str(k)] = str(v)
+
             req = urllib.request.Request(
                 target_url,
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers=req_headers,
                 method="POST",
             )
             try:
