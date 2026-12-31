@@ -136,13 +136,26 @@ function friendlyGeminiError(status, bodyText, modelId = '') {
 
 /**
  * Bir model 500/503/zaman aşımı verdiğinde anında geçilebilecek kardeş hızlı Flash modellerini döndürür.
+ * Anahtardan çekilmiş canlı model listesi (cachedModels) varsa onları da havuza ekler.
  */
-export function getFailoverSiblingModels(primaryModel, provider = 'ai_studio') {
+export function getFailoverSiblingModels(primaryModel, provider = 'ai_studio', cachedModels = []) {
   const clean = normalizeModelId(primaryModel);
-  const pool = provider === 'vertex_express'
+  const defaults = provider === 'vertex_express'
     ? ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash']
     : ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-latest'];
-  return pool.filter((m) => m !== clean);
+
+  const liveFlash = (Array.isArray(cachedModels) ? cachedModels : [])
+    .map((m) => normalizeModelId(typeof m === 'string' ? m : m?.id))
+    .filter((id) => id && id.toLowerCase().includes('flash'));
+
+  const seen = new Set([clean]);
+  const out = [];
+  for (const id of [...defaults, ...liveFlash]) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
 }
 
 async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback = false, timeoutMs = 20000 }) {
@@ -370,6 +383,7 @@ export async function readExamSheetWithGemini({
   apiKey,
   model = 'gemini-2.5-flash',
   apiProvider = 'auto',
+  cachedModels = [],
   imageDataUrl,
   exam,
   rosterHintList = [],
@@ -432,7 +446,7 @@ export async function readExamSheetWithGemini({
     },
   };
 
-  const siblingModels = getFailoverSiblingModels(activeModel, activeProvider);
+  const siblingModels = getFailoverSiblingModels(activeModel, activeProvider, cachedModels);
   let res = null;
   let lastTransientError = null;
 

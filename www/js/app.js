@@ -673,6 +673,7 @@ async function analyzeSingleImage(captured, sectionHint = 'ALL', engine = null, 
       apiKey: state.settings.apiKey,
       model: state.settings.model,
       apiProvider: state.settings.apiProvider || 'auto',
+      cachedModels: state.settings.cachedModels || [],
       imageDataUrl: captured.imageDataUrl,
       exam: state.activeExam,
       rosterHintList: rosterForHint,
@@ -2069,8 +2070,12 @@ function openSettingsModal() {
 }
 
 function saveSettingsFromModal() {
+  const newKey = $('inputApiKey').value.trim();
+  if (newKey !== state.settings.apiKey) {
+    state.settings.apiProvider = newKey.startsWith('AIza') ? 'ai_studio' : 'auto';
+  }
   state.settings.ocrEngine = $('selectOcrEngine').value || 'gemini';
-  state.settings.apiKey = $('inputApiKey').value.trim();
+  state.settings.apiKey = newKey;
   state.settings.model = $('selectGeminiModel').value;
   state.settings.autoSave = $('setAutoSave').checked;
   state.settings.privacyNoNames = $('setPrivacyNoNames').checked;
