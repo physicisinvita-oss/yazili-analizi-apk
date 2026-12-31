@@ -1,0 +1,5 @@
+node_modules/
+android/
+mac_ocr/vision_ocr
+.DS_Store
+*.log

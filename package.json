@@ -1,0 +1,19 @@
+{
+  "name": "yazili-puan-analiz-mobil",
+  "version": "1.0.0",
+  "description": "Yazılı Puan Okuyucu & MEB Analiz — Çevrimdışı Android APK (Google ML Kit) + PWA + Mac Apple Vision",
+  "scripts": {
+    "android:init": "npx cap add android && node scripts/setup_android_native.mjs && npx cap sync android",
+    "android:setup": "node scripts/setup_android_native.mjs",
+    "android:sync": "node scripts/setup_android_native.mjs && npx cap sync android",
+    "android:open": "npx cap open android",
+    "android:apk": "node scripts/setup_android_native.mjs && npx cap sync android && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}

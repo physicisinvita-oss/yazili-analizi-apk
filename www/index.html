@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e3a8a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Yazılı Analiz" />
+  <title>Yazılı Puan Okuyucu &amp; MEB Analiz</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="appShell" class="app-shell">
+    <!-- Üst Uygulama Çubuğu -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="app-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <line x1="3" y1="10" x2="21" y2="10"/>
+            <line x1="9" y1="10" x2="9" y2="20"/>
+            <line x1="15" y1="10" x2="15" y2="20"/>
+          </svg>
+        </div>
+        <div class="topbar-titles">
+          <h1 id="topbarExamTitle" class="topbar-title">Yazılı Puan Okuyucu</h1>
+          <div id="topbarSub" class="topbar-sub">
+            <span id="onlineBadge" class="dot-badge online">Çevrimiçi</span>
+            <span id="topbarProgress">0 / 0 okundu</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnInstallPwa" class="icon-btn accent-pill hidden" type="button" title="Telefona Kur">Kur</button>
+        <button id="btnOpenSettings" class="icon-btn" type="button" aria-label="Ayarlar" title="Ayarlar ve Gemini API">
+          <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Otomatik Kayıt / Bilgi Toast Şeridi -->
+    <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+    <!-- Ana İçerik Alanı -->
+    <main class="main-content">
+      <!-- ==================== SEKME 1: KAMERA / OKU ==================== -->
+      <section id="tab-scan" class="tab-panel active" aria-label="Kamera ile Kağıt Okuma">
+        <!-- Üst Şube + Mod Çubuğu -->
+        <div class="scan-control-bar">
+          <div class="scan-control-row">
+            <select id="scanSectionSelect" class="compact-select" aria-label="Aktif Şube"></select>
+            <div class="mode-toggle" role="group" aria-label="Okuma Modu">
+              <button id="btnModeInstant" class="mode-btn active" type="button">Anında Oku</button>
+              <button id="btnModeQueue" class="mode-btn" type="button">Seri Kuyruk</button>
+            </div>
+          </div>
+          <div id="scanAlertBanner" class="scan-alert hidden"></div>
+        </div>
+
+        <!-- Canlı Kamera Çerçevesi -->
+        <div class="camera-stage" id="cameraStage">
+          <video id="cameraVideo" class="camera-video" autoplay playsinline muted></video>
+
+          <!-- Karartılmış Maske + Yeşil Puan Çizelgesi Kılavuz Çerçevesi -->
+          <div id="cameraOverlay" class="camera-overlay">
+            <div class="guide-hint-top">Adı Soyadı, Öğrenci No ve Puan Çizelgesini çerçeveye hizalayın</div>
+            <div id="guideFrame" class="guide-frame">
+              <span class="corner tl"></span>
+              <span class="corner tr"></span>
+              <span class="corner bl"></span>
+              <span class="corner br"></span>
+              <div class="guide-band-header">
+                <span>Adı Soyadı</span>
+                <span>Sınıf/Şube</span>
+                <span>Öğrenci No</span>
+              </div>
+              <div id="guideBandGrid" class="guide-band-grid">
+                <span>S1</span><span>S2</span><span>S3</span><span>S4</span><span>S5</span><span>S6</span><span class="total-cell">TOPLAM</span>
+              </div>
+            </div>
+            <div id="cameraStatusText" class="guide-hint-bottom">Çerçeveye hizalayıp çekim tuşuna basın</div>
+          </div>
+
+          <!-- Kamera Açılamazsa Yedek Ekran -->
+          <div id="cameraFallback" class="camera-fallback hidden">
+            <div class="fallback-card">
+              <h3>Canlı Kamera Kullanılamıyor</h3>
+              <p id="cameraFallbackReason">Kamera izni verilmedi veya sayfa HTTPS üzerinden açılmadı. Yine de telefonun kendi kamerasıyla çekip anında okutabilirsiniz:</p>
+              <div class="fallback-actions">
+                <button id="btnNativeCamera" class="btn btn-primary btn-lg" type="button">Telefon Kamerasıyla Çek</button>
+                <button id="btnFallbackGallery" class="btn btn-secondary" type="button">Galeriden Toplu Seç</button>
+                <button id="btnRetryLiveCamera" class="btn btn-ghost" type="button">Canlı Kamerayı Tekrar Dene</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Okuma İşlemi Yükleniyor Katmanı -->
+          <div id="scanBusyOverlay" class="scan-busy hidden">
+            <div class="spinner"></div>
+            <div id="scanBusyText">Gemini el yazısını okuyor...</div>
+          </div>
+        </div>
+
+        <!-- Alt Kamera Kumanda Şeridi -->
+        <div class="camera-controls">
+          <button id="btnGalleryPick" class="cam-side-btn" type="button" title="Galeriden Toplu Seç">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+            </svg>
+            <span>Galeri</span>
+          </button>
+
+          <button id="btnShutter" class="shutter-btn" type="button" aria-label="Kağıdı Oku">
+            <span class="shutter-inner"></span>
+          </button>
+
+          <div class="cam-right-group">
+            <button id="btnTorch" class="cam-side-btn hidden" type="button" title="Flaş">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+              </svg>
+              <span>Flaş</span>
+            </button>
+            <button id="btnOpenQueue" class="cam-side-btn queue-btn" type="button" title="Çevrimdışı Fotoğraf Kuyruğu">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="4" width="14" height="14" rx="2"/>
+                <path d="M8 20h10a2 2 0 0 0 2-2V8"/>
+              </svg>
+              <span>Kuyruk</span>
+              <em id="queueBadgeCount" class="count-badge hidden">0</em>
+            </button>
+          </div>
+        </div>
+
+        <!-- Gizli Dosya / Kamera Girişleri -->
+        <input id="inputGalleryFiles" type="file" accept="image/*" multiple class="hidden" />
+        <input id="inputNativeCamera" type="file" accept="image/*" capture="environment" class="hidden" />
+      </section>
+
+      <!-- ==================== SEKME 2: LİSTE & PUANLAR ==================== -->
+      <section id="tab-list" class="tab-panel" aria-label="Öğrenci Listesi ve Puanlar">
+        <div class="page-pad">
+          <div class="card compact-card">
+            <div class="row-between wrap gap-sm">
+              <div>
+                <h2 class="section-title">Öğrenci Listesi</h2>
+                <p id="listSummaryText" class="muted-text">Henüz öğrenci yüklenmedi.</p>
+              </div>
+              <div class="row-inline gap-xs">
+                <button id="btnImportExcelList" class="btn btn-primary btn-sm" type="button">+ Excel Yükle</button>
+                <button id="btnAddSingleStudent" class="btn btn-secondary btn-sm" type="button">+ Öğrenci</button>
+              </div>
+            </div>
+
+            <!-- Şube & Durum Filtreleri -->
+            <div id="listSectionPills" class="pill-strip mt-sm"></div>
+            <div class="search-filter-row mt-sm">
+              <input id="studentSearchInput" type="search" class="text-input" placeholder="Okul no veya ad soyad ara..." />
+              <select id="studentStatusFilter" class="compact-select" aria-label="Durum Filtresi">
+                <option value="all">Tümü</option>
+                <option value="graded">Okundu</option>
+                <option value="pending">Okunmadı</option>
+                <option value="review">Kontrol Gerekli</option>
+                <option value="absent">Girmedi (G)</option>
+              </select>
+            </div>
+
+            <div id="pendingBulkBar" class="bulk-bar hidden mt-sm">
+              <span id="pendingBulkText">0 öğrenci henüz okunmadı.</span>
+              <button id="btnMarkRemainingAbsent" class="btn btn-amber btn-xs" type="button">Kalanları 'G' İşaretle</button>
+            </div>
+          </div>
+
+          <div id="studentListContainer" class="student-list mt-sm"></div>
+        </div>
+      </section>
+
+      <!-- ==================== SEKME 3: ANALİZ & EXCEL ==================== -->
+      <section id="tab-analytics" class="tab-panel" aria-label="Soru Puan Analizi ve Excel">
+        <div class="page-pad">
+          <div class="card compact-card">
+            <div class="row-between wrap gap-sm">
+              <div>
+                <h2 class="section-title">Soru Puan Analizi</h2>
+                <p id="analyticsSubtitle" class="muted-text">MEB uyumlu soru ve kazanım raporu</p>
+              </div>
+              <select id="analyticsSectionSelect" class="compact-select" aria-label="Analiz Şubesi"></select>
+            </div>
+
+            <div class="export-actions mt-sm">
+              <button id="btnExportXlsx" class="btn btn-success btn-block" type="button">
+                MEB Analiz Excel İndir (.xlsx)
+              </button>
+              <div class="export-sub-row">
+                <button id="btnCopyEokul" class="btn btn-secondary btn-sm" type="button">e-Okul Notlarını Kopyala</button>
+                <button id="btnPrintSummary" class="btn btn-secondary btn-sm" type="button">Yazdır / PDF</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- KPI Kartları -->
+          <div id="kpiGrid" class="kpi-grid mt-sm"></div>
+
+          <!-- %50 Altı Kazanım / Telafi Uyarısı -->
+          <div id="remediationCard" class="card warn-card hidden mt-sm"></div>
+
+          <!-- Soru Bazlı Başarı Grafiği -->
+          <div class="card mt-sm">
+            <h3 class="card-title">Soru &amp; Kazanım Başarı Yüzdeleri</h3>
+            <div id="questionChartContainer" class="bar-chart-list mt-sm"></div>
+          </div>
+
+          <!-- Not Dağılımı -->
+          <div class="card mt-sm">
+            <h3 class="card-title">Puan Aralığı Dağılımı</h3>
+            <div id="distributionContainer" class="dist-list mt-sm"></div>
+          </div>
+
+          <!-- Şube Karşılaştırması -->
+          <div id="sectionCompareCard" class="card hidden mt-sm">
+            <h3 class="card-title">Şube Bazlı Karşılaştırma</h3>
+            <div id="sectionCompareTable" class="table-scroll mt-sm"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SEKME 4: SINAVLAR & ŞABLON ==================== -->
+      <section id="tab-exams" class="tab-panel" aria-label="Sınavlar ve Soru Şablonu">
+        <div class="page-pad">
+          <!-- Sınav Arşivi -->
+          <div class="card">
+            <div class="row-between wrap gap-sm">
+              <h2 class="section-title">Sınav Arşivi</h2>
+              <div class="row-inline gap-xs">
+                <button id="btnCreateExam" class="btn btn-primary btn-sm" type="button">+ Yeni Sınav</button>
+                <button id="btnSeedDemo" class="btn btn-secondary btn-sm" type="button">Demo Yükle</button>
+              </div>
+            </div>
+            <div id="examArchiveList" class="exam-list mt-sm"></div>
+          </div>
+
+          <!-- Aktif Sınav Başlık Bilgileri -->
+          <div class="card mt-sm">
+            <h3 class="card-title">Aktif Sınav Bilgileri (Excel Üst Başlığı)</h3>
+            <div class="form-grid mt-sm">
+              <label class="field span-2">
+                <span>Sınav Adı</span>
+                <input id="examTitleInput" type="text" class="text-input" placeholder="ör. 9. Sınıf Fizik 1. Dönem 1. Yazılı" />
+              </label>
+              <label class="field">
+                <span>Okul Adı</span>
+                <input id="examSchoolInput" type="text" class="text-input" placeholder="Atatürk Anadolu Lisesi" />
+              </label>
+              <label class="field">
+                <span>Ders</span>
+                <input id="examSubjectInput" type="text" class="text-input" placeholder="Fizik" />
+              </label>
+              <label class="field">
+                <span>Eğitim-Öğretim Yılı</span>
+                <input id="examYearInput" type="text" class="text-input" placeholder="2026-2027" />
+              </label>
+              <label class="field">
+                <span>Dönem / Yazılı</span>
+                <input id="examTermInput" type="text" class="text-input" placeholder="1. Dönem 1. Yazılı" />
+              </label>
+              <label class="field">
+                <span>Öğretmen Adı</span>
+                <input id="examTeacherInput" type="text" class="text-input" placeholder="Ad Soyad" />
+              </label>
+              <label class="field">
+                <span>Sınav Tarihi</span>
+                <input id="examDateInput" type="date" class="text-input" />
+              </label>
+              <label class="field">
+                <span>Geçme Puanı</span>
+                <input id="examPassInput" type="number" min="1" max="100" class="text-input" />
+              </label>
+              <label class="field">
+                <span>Kazanım Uyarı Eşiği (%)</span>
+                <input id="examWarnInput" type="number" min="10" max="90" class="text-input" />
+              </label>
+            </div>
+          </div>
+
+          <!-- Soru Sayısı & Kazanım Şablonu -->
+          <div class="card mt-sm">
+            <div class="row-between wrap gap-sm">
+              <div>
+                <h3 class="card-title">Soru Puan Çizelgesi Şablonu</h3>
+                <p id="templateTotalBadge" class="muted-text">Toplam: 100 puan</p>
+              </div>
+              <div class="row-inline gap-xs">
+                <label for="questionCountSelect" class="sr-only">Soru Sayısı</label>
+                <select id="questionCountSelect" class="compact-select">
+                  <option value="4">4 Soru</option>
+                  <option value="5">5 Soru</option>
+                  <option value="6" selected>6 Soru</option>
+                  <option value="7">7 Soru</option>
+                  <option value="8">8 Soru</option>
+                  <option value="9">9 Soru</option>
+                  <option value="10">10 Soru</option>
+                  <option value="11">11 Soru</option>
+                  <option value="12">12 Soru</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="preset-row mt-xs">
+              <button class="chip-btn" type="button" data-preset="6-100">6 Soru (15-15-15-20-15-20)</button>
+              <button class="chip-btn" type="button" data-preset="5-20">5×20p</button>
+              <button class="chip-btn" type="button" data-preset="8-100">8 Soru (100p)</button>
+              <button class="chip-btn" type="button" data-preset="10-10">10×10p</button>
+            </div>
+
+            <div id="questionTemplateRows" class="q-template-list mt-sm"></div>
+
+            <div class="mt-sm">
+              <button id="btnSaveExamMeta" class="btn btn-primary btn-block" type="button">Sınav ve Soru Şablonunu Kaydet</button>
+            </div>
+          </div>
+
+          <!-- Şube / Liste Yönetimi -->
+          <div class="card mt-sm">
+            <div class="row-between wrap gap-sm">
+              <h3 class="card-title">Yüklü Şubeler</h3>
+              <button id="btnImportExcelExams" class="btn btn-secondary btn-sm" type="button">+ Excel Sınıf Listesi Ekle</button>
+            </div>
+            <div id="examSectionsSummary" class="section-summary-list mt-sm"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Alt Sekme Çubuğu -->
+    <nav class="bottom-nav" aria-label="Ana Menü">
+      <button class="nav-item active" data-tab="scan" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+        <span>Oku</span>
+      </button>
+      <button class="nav-item" data-tab="list" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
+          <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+        </svg>
+        <span>Liste</span>
+      </button>
+      <button class="nav-item" data-tab="analytics" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>
+        </svg>
+        <span>Analiz</span>
+      </button>
+      <button class="nav-item" data-tab="exams" type="button">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+        </svg>
+        <span>Sınavlar</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Gizli Excel / JSON Dosya Girişleri -->
+  <input id="inputExcelFile" type="file" accept=".xlsx,.xls,.csv,.tsv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" class="hidden" />
+  <input id="inputBackupFile" type="file" accept=".json,application/json" class="hidden" />
+
+  <!-- ==================== MODAL 1: HIZLI ONAY / DÜZELTME ==================== -->
+  <div id="reviewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reviewModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="reviewModalTitle">Puan Onayı ve Kontrol</h3>
+          <p id="reviewModalSubtitle" class="muted-text"></p>
+        </div>
+        <button id="btnCloseReview" class="close-btn" type="button" aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <!-- Kırpılmış Kağıt Önizlemesi -->
+        <div id="reviewImageWrap" class="review-image-wrap hidden">
+          <img id="reviewImage" alt="Okunan puan çizelgesi görüntüsü" />
+        </div>
+
+        <!-- Uyarılar / Bilgi Şeridi -->
+        <div id="reviewWarnings" class="warning-list hidden"></div>
+
+        <!-- Öğrenci Eşleştirme Kutusu -->
+        <div class="review-student-box">
+          <div class="row-between gap-xs">
+            <div>
+              <div class="small-label">Eşleşen Öğrenci</div>
+              <div id="reviewSelectedStudent" class="selected-student-name">Seçilmedi</div>
+              <div id="reviewOcrRawInfo" class="tiny-muted"></div>
+            </div>
+            <button id="btnToggleStudentPicker" class="btn btn-secondary btn-xs" type="button">Değiştir</button>
+          </div>
+          <div id="reviewCandidateChips" class="candidate-chips mt-xs"></div>
+          <div id="reviewStudentPicker" class="student-picker hidden mt-xs">
+            <input id="reviewStudentSearch" type="search" class="text-input" placeholder="Okul no veya ad yazarak seçin..." />
+            <div id="reviewStudentResults" class="picker-results"></div>
+          </div>
+        </div>
+
+        <!-- Soru Puan Kutuları -->
+        <div class="review-scores-section mt-sm">
+          <div class="row-between">
+            <span class="small-label">Soru Puanları</span>
+            <span id="reviewChecksumPill" class="status-pill"></span>
+          </div>
+          <div id="reviewScoreInputs" class="score-inputs-grid mt-xs"></div>
+          <div class="review-total-bar mt-sm">
+            <div>
+              <span class="small-label">Hesaplanan Toplam</span>
+              <strong id="reviewComputedTotal" class="big-total">0</strong>
+            </div>
+            <div id="reviewWrittenTotalBox" class="written-total-box hidden">
+              <span class="small-label">Kağıttaki TOPLAM</span>
+              <strong id="reviewWrittenTotalVal">-</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnReviewAbsent" class="btn btn-amber btn-sm hidden" type="button">Girmedi (G)</button>
+        <button id="btnReviewClear" class="btn btn-ghost btn-sm hidden" type="button">Sıfırla</button>
+        <button id="btnReviewCancel" class="btn btn-secondary" type="button">Vazgeç</button>
+        <button id="btnReviewSave" class="btn btn-success flex-1" type="button">Onayla ve Kaydet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: ÇEVRİMDIŞI FOTOĞRAF KUYRUĞU ==================== -->
+  <div id="queueModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="queueModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="queueModalTitle">Çevrimdışı Fotoğraf Kuyruğu</h3>
+          <p id="queueModalSub" class="muted-text">İnternet gelince tek tıkla toplu okuyun</p>
+        </div>
+        <button id="btnCloseQueue" class="close-btn" type="button" aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="queueProgressWrap" class="queue-progress hidden">
+          <div class="row-between">
+            <span id="queueProgressLabel">Okunuyor...</span>
+            <span id="queueProgressPct">0%</span>
+          </div>
+          <div class="progress-track mt-xs"><div id="queueProgressBar" class="progress-fill"></div></div>
+        </div>
+        <div id="queueList" class="queue-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnClearQueue" class="btn btn-danger-outline btn-sm" type="button">Temizle</button>
+        <button id="btnProcessQueue" class="btn btn-primary flex-1" type="button">Kuyruktakileri Gemini ile Oku</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 3: EXCEL SÜTUN EŞLEŞTİRME ÖNİZLEME ==================== -->
+  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="importModalTitle">Excel Öğrenci Listesi İçe Aktar</h3>
+          <p id="importFileName" class="muted-text"></p>
+        </div>
+        <button id="btnCloseImport" class="close-btn" type="button" aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label class="field span-2 hidden" id="importSheetWrap">
+            <span>Sayfa Seçimi</span>
+            <select id="importSheetSelect" class="text-input"></select>
+          </label>
+          <label class="field span-2">
+            <span>Başlık Satırı (Öğrenciler bu satırın altından okunur)</span>
+            <select id="importHeaderRowSelect" class="text-input"></select>
+          </label>
+          <label class="field">
+            <span>Okul No Sütunu</span>
+            <select id="mapColNo" class="text-input"></select>
+          </label>
+          <label class="field">
+            <span>Adı Soyadı (Tek Sütun)</span>
+            <select id="mapColFull" class="text-input"></select>
+          </label>
+          <label class="field">
+            <span>Adı (Ayrı Sütunsa)</span>
+            <select id="mapColFirst" class="text-input"></select>
+          </label>
+          <label class="field">
+            <span>Soyadı (Ayrı Sütunsa)</span>
+            <select id="mapColLast" class="text-input"></select>
+          </label>
+          <label class="field">
+            <span>Şube Sütunu (Opsiyonel)</span>
+            <select id="mapColSection" class="text-input"></select>
+          </label>
+          <label class="field">
+            <span>Varsayılan Şube Adı</span>
+            <input id="importDefaultSection" type="text" class="text-input" placeholder="ör. 9-A" />
+          </label>
+        </div>
+
+        <label class="check-row mt-sm">
+          <input id="importReplaceCheck" type="checkbox" />
+          <span>Mevcut sınavın tüm listesini silip bununla değiştir (İşaretli değilse yeni şube/öğrencileri ekler, mevcut notları korur)</span>
+        </label>
+
+        <div class="mt-sm">
+          <div id="importPreviewCount" class="small-label">Eşleşen Öğrenci Önizlemesi</div>
+          <div id="importPreviewTable" class="table-scroll mt-xs"></div>
+        </div>
+
+        <details class="guide-details mt-sm" open>
+          <summary>Ham Excel Sütunları (A, B, C... — Hangi sütunu seçeceğinizi buradan görün)</summary>
+          <div id="importRawTable" class="table-scroll mt-xs"></div>
+        </details>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelImport" class="btn btn-secondary" type="button">İptal</button>
+        <button id="btnConfirmImport" class="btn btn-primary flex-1" type="button">Öğrencileri İçe Aktar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: AYARLAR & GEMINI API ==================== -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="settingsModalTitle">Ayarlar &amp; Gemini Vision API</h3>
+          <p class="muted-text">Anahtarınız yalnızca bu cihazda saklanır</p>
+        </div>
+        <button id="btnCloseSettings" class="close-btn" type="button" aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-section">
+          <label class="field">
+            <span>Okuma Motoru (OCR)</span>
+            <select id="selectOcrEngine" class="text-input">
+              <option value="auto">Otomatik (İnternet + Anahtar varsa Gemini, yoksa Cihaz İçi Çevrimdışı)</option>
+              <option value="local_only">Yalnızca Cihaz İçi Çevrimdışı (Android ML Kit / Mac Vision — API Anahtarsız)</option>
+              <option value="gemini">Yalnızca Gemini Vision API (İnternet Gerekli)</option>
+            </select>
+          </label>
+          <div id="macVisionStatusBadge" class="tiny-muted mt-xs"></div>
+
+          <label class="field mt-sm">
+            <span>Gemini API Anahtarı (İsteğe Bağlı — Cihaz İçi APK/Mac'te Gerekmez)</span>
+            <div class="input-with-btn">
+              <input id="inputApiKey" type="password" class="text-input" placeholder="AIzaSy... veya AQ...." autocomplete="off" />
+              <button id="btnToggleKeyVis" class="btn btn-secondary btn-sm" type="button">Göster</button>
+            </div>
+          </label>
+
+          <label class="field mt-sm">
+            <span>Gemini Vision Modeli</span>
+            <div class="input-with-btn">
+              <select id="selectGeminiModel" class="text-input"></select>
+              <button id="btnRefreshModels" class="btn btn-secondary btn-sm" type="button">Modelleri Getir</button>
+            </div>
+          </label>
+
+          <div class="row-inline gap-xs mt-sm">
+            <button id="btnTestGemini" class="btn btn-secondary btn-sm" type="button">Bağlantıyı Test Et</button>
+            <span id="geminiTestResult" class="tiny-muted"></span>
+          </div>
+
+          <details class="guide-details mt-sm">
+            <summary>Ücretsiz Gemini API Anahtarı Nasıl Alınır? (3 Adım)</summary>
+            <ol class="guide-steps">
+              <li>Telefonunuzda veya bilgisayarınızda <strong>aistudio.google.com/apikey</strong> adresini açıp Google hesabınızla giriş yapın.</li>
+              <li><strong>"Create API key"</strong> butonuna dokunun ve üretilen <code>AIza...</code> anahtarını kopyalayın.</li>
+              <li>Yukarıdaki kutuya yapıştırıp <strong>"Bağlantıyı Test Et"</strong> butonuna basın.</li>
+            </ol>
+          </details>
+        </div>
+
+        <div class="settings-section mt-md">
+          <h4 class="sub-heading">Okuma &amp; Geri Bildirim Tercihleri</h4>
+          <label class="check-row">
+            <input id="setAutoSave" type="checkbox" />
+            <span>Sağlama (S1+..+Sn = TOPLAM) ve öğrenci eşleşmesi %100 tutarsa otomatik kaydet</span>
+          </label>
+          <label class="check-row">
+            <input id="setRosterHint" type="checkbox" />
+            <span>Aktif sınıf listesini yapay zekâya eşleştirme ipucu olarak ver (önerilen)</span>
+          </label>
+          <label class="check-row">
+            <input id="setContrast" type="checkbox" />
+            <span>Fotoğraflarda hafif kontrast iyileştirme uygula</span>
+          </label>
+          <label class="check-row">
+            <input id="setSaveThumb" type="checkbox" />
+            <span>Okunan kağıdın küçük puan önizlemesini öğrencide sakla</span>
+          </label>
+          <label class="check-row">
+            <input id="setSound" type="checkbox" />
+            <span>Sesli bip geri bildirimi</span>
+          </label>
+          <label class="check-row">
+            <input id="setHaptic" type="checkbox" />
+            <span>Titreşim (haptic) geri bildirimi</span>
+          </label>
+        </div>
+
+        <div class="settings-section mt-md">
+          <h4 class="sub-heading">Veri Yedekleme (JSON)</h4>
+          <div class="row-inline wrap gap-xs mt-xs">
+            <button id="btnExportBackup" class="btn btn-secondary btn-sm" type="button">Tüm Verileri Yedekle (.json)</button>
+            <button id="btnImportBackup" class="btn btn-secondary btn-sm" type="button">Yedekten Geri Yükle</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnSaveSettings" class="btn btn-primary btn-block" type="button">Ayarları Kaydet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 5: TEK ÖĞRENCİ EKLE ==================== -->
+  <div id="addStudentModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="addStudentTitle">
+    <div class="modal-sheet modal-sm">
+      <div class="modal-header">
+        <h3 id="addStudentTitle">Yeni Öğrenci Ekle</h3>
+        <button id="btnCloseAddStudent" class="close-btn" type="button" aria-label="Kapat">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label class="field">
+            <span>Okul No</span>
+            <input id="newStNo" type="text" inputmode="numeric" class="text-input" placeholder="ör. 245" />
+          </label>
+          <label class="field">
+            <span>Şube</span>
+            <input id="newStSection" type="text" class="text-input" placeholder="ör. 9-A" />
+          </label>
+          <label class="field span-2">
+            <span>Adı Soyadı</span>
+            <input id="newStName" type="text" class="text-input" placeholder="ör. Deniz Karaca" />
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelAddStudent" class="btn btn-secondary" type="button">İptal</button>
+        <button id="btnSaveNewStudent" class="btn btn-primary flex-1" type="button">Ekle</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
