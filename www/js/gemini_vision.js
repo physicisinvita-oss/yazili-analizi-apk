@@ -9,18 +9,25 @@
 import { extractBase64Payload } from './image_processor.js';
 
 export const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Önerilen — Hızlı & Doğru)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (En Hızlı — ~0,8 sn & Yüksek Kota)' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Dengeli — Hızlı & Çok Doğru)' },
   { id: 'gemini-flash-latest', label: 'Gemini Flash (En Güncel — AI Studio)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Yüksek Kota / Ekonomik)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (En Zor El Yazısı)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Yavaş — Sadece Çok Zor El Yazısı)' },
 ];
 
 const VERTEX_CANDIDATE_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Vertex AI — Gemini 2.5 Flash (Önerilen)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Vertex AI — Gemini 2.5 Flash-Lite' },
-  { id: 'gemini-2.5-pro', label: 'Vertex AI — Gemini 2.5 Pro' },
+  { id: 'gemini-2.5-flash-lite', label: 'Vertex AI — Gemini 2.5 Flash-Lite (En Hızlı)' },
+  { id: 'gemini-2.5-flash', label: 'Vertex AI — Gemini 2.5 Flash (Dengeli & Çok Doğru)' },
+  { id: 'gemini-2.5-pro', label: 'Vertex AI — Gemini 2.5 Pro (Yavaş — Zor El Yazısı)' },
   { id: 'gemini-2.0-flash', label: 'Vertex AI — Gemini 2.0 Flash' },
 ];
+
+function supportsZeroThinkingBudget(modelId) {
+  const s = String(modelId || '').toLowerCase();
+  // Gemini 2.5+ Flash / Flash-Lite modellerinde thinkingBudget:0 desteklenir (Pro ve 2.0'da gönderilmez)
+  if (s.includes('pro') || s.includes('2.0')) return false;
+  return s.includes('2.5-flash') || s.includes('flash-latest') || /gemini-[3-9].*flash/.test(s);
+}
 
 const AI_STUDIO_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const VERTEX_EXPRESS_BASE = 'https://aiplatform.googleapis.com/v1/publishers/google/models';
@@ -127,17 +134,38 @@ function friendlyGeminiError(status, bodyText, modelId = '') {
   return `Google API hatası (${status})${detail}`;
 }
 
-async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback = false }) {
+async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback = false, timeoutMs = 20000 }) {
+  const timeoutCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timedOut = false;
+  const timer = timeoutCtrl
+    ? setTimeout(() => {
+        timedOut = true;
+        timeoutCtrl.abort();
+      }, timeoutMs)
+    : null;
+
+  const onParentAbort = () => {
+    if (timeoutCtrl) timeoutCtrl.abort();
+  };
+  if (signal && timeoutCtrl) {
+    if (signal.aborted) timeoutCtrl.abort();
+    else signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const activeSignal = timeoutCtrl ? timeoutCtrl.signal : signal;
+
   try {
     const resp = await fetch(targetUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal,
+      signal: activeSignal,
     });
     const rawText = await resp.text();
     return { ok: resp.ok, status: resp.status, rawText, viaProxy: false };
   } catch (err) {
+    if (timedOut) {
+      throw new Error('Google sunucusu 20 saniyede yanıt vermedi (zaman aşımı). Tekrar deneyin veya Flash-Lite seçin.');
+    }
     if (err.name === 'AbortError') throw new Error('İşlem kullanıcı tarafından durduruldu.');
     if (useLocalProxyFallback && typeof window !== 'undefined') {
       try {
@@ -154,6 +182,9 @@ async function postJsonSmart({ targetUrl, payload, signal, useLocalProxyFallback
       }
     }
     throw new Error('İnternet bağlantısı kurulamadı. Fotoğraf çevrimdışı kuyruğa alınabilir.');
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal && timeoutCtrl) signal.removeEventListener('abort', onParentAbort);
   }
 }
 
@@ -161,12 +192,41 @@ async function callGenerateContent({ apiKey, modelId, provider = 'ai_studio', pa
   const cleanId = normalizeModelId(modelId);
   const base = provider === 'vertex_express' ? VERTEX_EXPRESS_BASE : AI_STUDIO_BASE;
   const targetUrl = `${base}/${encodeURIComponent(cleanId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  return postJsonSmart({
+
+  // Flash modellerinde iç düşünmeyi kapat (thinkingBudget: 0) -> 5-8 kat daha hızlı yanıt!
+  let reqPayload = payload;
+  const addedThinkingOff =
+    supportsZeroThinkingBudget(cleanId) &&
+    payload?.generationConfig &&
+    !payload.generationConfig.thinkingConfig;
+  if (addedThinkingOff) {
+    reqPayload = {
+      ...payload,
+      generationConfig: {
+        ...payload.generationConfig,
+        thinkingConfig: { thinkingBudget: 0 },
+      },
+    };
+  }
+
+  let result = await postJsonSmart({
     targetUrl,
-    payload,
+    payload: reqPayload,
     signal,
     useLocalProxyFallback: provider === 'vertex_express',
   });
+
+  // Eğer bir model sürümü thinkingConfig parametresini reddederse (HTTP 400), parametresiz anında tekrar dene
+  if (addedThinkingOff && result.status === 400 && /thinking/i.test(result.rawText || '')) {
+    result = await postJsonSmart({
+      targetUrl,
+      payload,
+      signal,
+      useLocalProxyFallback: provider === 'vertex_express',
+    });
+  }
+
+  return result;
 }
 
 export async function fetchAvailableGeminiModels(apiKey) {
@@ -336,6 +396,7 @@ export async function readExamSheetWithGemini({
     ],
     generationConfig: {
       temperature: 0,
+      maxOutputTokens: 320,
       responseMimeType: 'application/json',
       responseSchema: READ_RESPONSE_SCHEMA,
     },

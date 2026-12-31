@@ -89,12 +89,12 @@ export function captureCroppedFromVideo(videoEl, guideEl, enhance = true) {
     }
   }
 
-  const apiCanvas = renderScaledCanvas(videoEl, sx, sy, sw, sh, 1400, enhance);
-  const thumbCanvas = renderScaledCanvas(videoEl, sx, sy, sw, sh, 480, false);
+  const apiCanvas = renderScaledCanvas(videoEl, sx, sy, sw, sh, 1100, enhance);
+  const thumbCanvas = renderScaledCanvas(videoEl, sx, sy, sw, sh, 440, false);
 
   return {
-    imageDataUrl: apiCanvas.toDataURL('image/jpeg', 0.86),
-    thumbnailDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.72),
+    imageDataUrl: apiCanvas.toDataURL('image/jpeg', 0.82),
+    thumbnailDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.70),
     width: apiCanvas.width,
     height: apiCanvas.height,
   };
@@ -111,12 +111,12 @@ export async function processImageFile(file, enhance = true) {
       try {
         const w = img.naturalWidth || img.width;
         const h = img.naturalHeight || img.height;
-        const apiCanvas = renderScaledCanvas(img, 0, 0, w, h, 1500, enhance);
-        const thumbCanvas = renderScaledCanvas(img, 0, 0, w, h, 480, false);
+        const apiCanvas = renderScaledCanvas(img, 0, 0, w, h, 1150, enhance);
+        const thumbCanvas = renderScaledCanvas(img, 0, 0, w, h, 440, false);
         URL.revokeObjectURL(url);
         resolve({
-          imageDataUrl: apiCanvas.toDataURL('image/jpeg', 0.86),
-          thumbnailDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.72),
+          imageDataUrl: apiCanvas.toDataURL('image/jpeg', 0.82),
+          thumbnailDataUrl: thumbCanvas.toDataURL('image/jpeg', 0.70),
           width: apiCanvas.width,
           height: apiCanvas.height,
         });
