@@ -18,6 +18,7 @@ import {
   getFailoverSiblingModels,
   isGemmaModel,
   extractJsonFromText,
+  extractTextFromProviderResponse,
   isDailyQuotaExhausted,
   detectProviderFromKey,
 } from '../www/js/gemini_vision.js';
@@ -194,10 +195,29 @@ const parsedGemma = extractJsonFromText('İşte okunan kağıtlar:\n```json\n{"k
 assert(parsedGemma.kagitlar?.[0]?.ogrenci_no === '104', 'extractJsonFromText Gemma düz metninden JSON çıkarabilmeli');
 assert(isDailyQuotaExhausted('Quota exceeded for metric GenerateRequestsPerDayPerProjectPerModel') === true, 'Günlük RPD tespiti çalışmalı');
 assert(isDailyQuotaExhausted('Resource exhausted per minute') === false, 'Dakikalık RPM günlük sanılmamalı');
-assert(detectProviderFromKey('github_pat_123abc') === 'github_models', 'github_pat_ GitHub Models olarak algılanmalı');
+assert(detectProviderFromKey('nvapi-abc123') === 'nvidia_nim', 'nvapi- NVIDIA NIM olarak algılanmalı');
 assert(detectProviderFromKey('sk-or-v1-abc') === 'openrouter', 'sk-or- OpenRouter olarak algılanmalı');
+assert(detectProviderFromKey('github_pat_123abc') === 'github_retired', 'github_pat_ kapatılmış GitHub Models olarak algılanmalı');
 assert(detectProviderFromKey('AIzaSyTest') === 'ai_studio', 'AIza AI Studio olarak algılanmalı');
 assert(detectProviderFromKey('AQ.Ab8Test') === 'vertex_express', 'AQ. Vertex Express olarak algılanmalı');
+
+// 5b. Bozuk / "OK" düz metin yanıtlarının testGeminiConnection / okuma sırasında KESİNLİKLE reddedilmesi
+let okRejected = false;
+try {
+  extractTextFromProviderResponse('OK', 'openrouter');
+} catch {
+  okRejected = true;
+}
+assert(okRejected, 'Düz metin "OK" yanıtı JSON hatası fırlatmalı');
+const orText = extractTextFromProviderResponse(
+  JSON.stringify({ choices: [{ message: { content: 'OK' } }] }),
+  'openrouter'
+);
+assert(orText === 'OK', 'Geçerli OpenRouter JSON yanıtı doğru okunmalı');
+const nvSibs = getFailoverSiblingModels('nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia_nim');
+assert(nvSibs.length >= 2 && nvSibs.includes('google/gemma-4-31b-it'), 'NVIDIA NIM failover zinciri yedek vision modelleri içermeli');
+const orSibs = getFailoverSiblingModels('openrouter/free', 'openrouter');
+assert(orSibs.length >= 2 && orSibs.includes('nvidia/nemotron-3.5-super-vl:free'), 'OpenRouter failover zinciri ücretsiz vision modelleri içermeli');
 
 // 6. Gerçek MEB Çok Sekmeli .xlsx Üretimi (Base64 olarak stdout'a ver -> Python ZIP+xmllint doğrulayacak)
 const xlsxBytes = generateMebAnalysisXlsx(exam, roster, 'ALL');

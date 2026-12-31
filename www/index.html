@@ -568,15 +568,15 @@
           <div id="macVisionStatusBadge" class="tiny-muted mt-xs"></div>
 
           <label class="field mt-sm">
-            <span>API Anahtarı (AI Studio AIza... / GitHub Models github_pat_... / OpenRouter)</span>
+            <span>API Anahtarı (OpenRouter sk-or-v1-... / NVIDIA nvapi-... / Google AIza...)</span>
             <div class="input-with-btn">
-              <input id="inputApiKey" type="password" class="text-input" placeholder="github_pat_... veya AIzaSy..." autocomplete="off" />
+              <input id="inputApiKey" type="password" class="text-input" placeholder="sk-or-v1-..., nvapi-... veya AIzaSy..." autocomplete="off" />
               <button id="btnToggleKeyVis" class="btn btn-secondary btn-sm" type="button">Göster</button>
             </div>
           </label>
 
           <label class="field mt-sm">
-            <span>Gemini Vision Modeli</span>
+            <span>Yapay Zekâ Vision Modeli</span>
             <div class="input-with-btn">
               <select id="selectGeminiModel" class="text-input"></select>
               <button id="btnRefreshModels" class="btn btn-secondary btn-sm" type="button">Modelleri Getir</button>
@@ -585,16 +585,18 @@
 
           <div class="row-inline wrap gap-xs mt-sm">
             <button id="btnTestGemini" class="btn btn-primary btn-sm" type="button">Bağlantıyı Test Et</button>
-            <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">GitHub Token (300/gün)</a>
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">AI Studio Anahtar</a>
+            <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">OpenRouter (300/gün)</a>
+            <a href="https://build.nvidia.com/explore/discover" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">NVIDIA (40/dk)</a>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">AI Studio</a>
           </div>
           <div id="geminiTestResult" class="tiny-muted mt-xs"></div>
 
           <details class="guide-details mt-sm">
-            <summary>Ücretsiz Yüksek Kotalı Anahtar Nasıl Alınır? (GitHub 300/gün — Kredi Kartsız!)</summary>
+            <summary>Kredi Kartsız Ücretsiz Yüksek Kotalı Anahtar Nasıl Alınır? (30 sn)</summary>
             <ol class="guide-steps">
-              <li><strong>Önerilen (GitHub Models — günde 300+ istek, 6'lı kolajla 1.800 kağıt!):</strong> <strong>"GitHub Token (300/gün)"</strong> butonuna basın → <em>Account permissions → Models → Read-only</em> seçin → <strong>Generate token</strong> → <code>github_pat_...</code> kodunu yukarıya yapıştırıp <strong>Bağlantıyı Test Et</strong> deyin.</li>
-              <li><strong>Google AI Studio:</strong> <code>AIza...</code> anahtarınızla <strong>Gemma 3 27B Vision</strong> modelini veya 6'lı Kolaj modunu kullanabilirsiniz.</li>
+              <li><strong>En Kolay (OpenRouter — günde 50 istek, 6'lı kolajla 300 kağıt/gün!):</strong> <strong>"OpenRouter (300/gün)"</strong> butonuna basın → Google hesabınızla giriş yapın → <strong>Create Key</strong> → <code>sk-or-v1-...</code> anahtarını yukarıya yapıştırıp <strong>Bağlantıyı Test Et</strong> deyin.</li>
+              <li><strong>En Yüksek Kota (NVIDIA NIM — dakikada 40 istek, kredi kartsız!):</strong> <strong>"NVIDIA (40/dk)"</strong> sayfasında ücretsiz hesap açın → <strong>Get API Key</strong> → <code>nvapi-...</code> anahtarını yapıştırıp <strong>Bağlantıyı Test Et</strong> deyin.</li>
+              <li><strong>Google AI Studio:</strong> <code>AIza...</code> anahtarınızla <strong>Gemma 3 27B Vision</strong> veya 6'lı kolaj modunu kullanabilirsiniz.</li>
             </ol>
           </details>
         </div>

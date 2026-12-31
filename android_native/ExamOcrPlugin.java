@@ -234,19 +234,20 @@ public class ExamOcrPlugin extends Plugin {
     }
 
     private static final Set<String> ALLOWED_HTTP_HOSTS = new HashSet<>(Arrays.asList(
-        "models.github.ai",
+        "integrate.api.nvidia.com",
         "openrouter.ai",
         "generativelanguage.googleapis.com",
         "aiplatform.googleapis.com"
     ));
 
     /**
-     * Android APK içinde tarayıcı CORS kısıtına takılmadan izinli AI API uç noktalarına POST atar
-     * (özellikle GitHub Models GPT-4.1-mini / GPT-4o-mini ve Vertex Express için).
+     * Android APK içinde tarayıcı CORS kısıtına takılmadan izinli AI API uç noktalarına
+     * GET veya POST atar (NVIDIA NIM, OpenRouter, Google AI Studio / Vertex Express).
      */
     @PluginMethod
     public void httpPost(PluginCall call) {
         final String targetUrl = call.getString("url", "");
+        final String method = call.getString("method", "POST");
         final String bodyStr = call.getString("body", "{}");
         final JSObject headersObj = call.getObject("headers", new JSObject());
 
@@ -254,6 +255,8 @@ public class ExamOcrPlugin extends Plugin {
             call.reject("Hedef URL boş.");
             return;
         }
+
+        final String reqMethod = "GET".equalsIgnoreCase(method) ? "GET" : "POST";
 
         executor.execute(() -> {
             HttpURLConnection conn = null;
@@ -265,16 +268,18 @@ public class ExamOcrPlugin extends Plugin {
                     return;
                 }
 
-                byte[] outBytes = bodyStr.getBytes(StandardCharsets.UTF_8);
+                byte[] outBytes = "POST".equals(reqMethod) ? bodyStr.getBytes(StandardCharsets.UTF_8) : null;
                 conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
+                conn.setRequestMethod(reqMethod);
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(45000);
-                conn.setDoOutput(true);
-                conn.setFixedLengthStreamingMode(outBytes.length);
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setRequestProperty("Accept", "application/json");
                 conn.setRequestProperty("User-Agent", "YaziliPuanAnaliz-Android/1.0");
+                if ("POST".equals(reqMethod) && outBytes != null) {
+                    conn.setDoOutput(true);
+                    conn.setFixedLengthStreamingMode(outBytes.length);
+                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                }
 
                 if (headersObj != null) {
                     java.util.Iterator<String> keys = headersObj.keys();
@@ -287,9 +292,11 @@ public class ExamOcrPlugin extends Plugin {
                     }
                 }
 
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(outBytes);
-                    os.flush();
+                if ("POST".equals(reqMethod) && outBytes != null) {
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(outBytes);
+                        os.flush();
+                    }
                 }
 
                 int status = conn.getResponseCode();

@@ -19,15 +19,16 @@ export function isAndroidNativeApp() {
 }
 
 /**
- * Android APK içinde tarayıcı CORS engeline takılmadan izinli AI API'lere (GitHub Models vb.) POST atar.
+ * Android APK içinde tarayıcı CORS engeline takılmadan izinli AI API'lere (NVIDIA NIM vb.) GET/POST atar.
  */
-export async function nativeAndroidHttpPost({ url, headers = {}, payload }) {
+export async function nativeAndroidHttpPost({ url, method = 'POST', headers = {}, payload = null }) {
   const plugin = getAndroidExamOcrPlugin();
   if (!plugin || typeof plugin.httpPost !== 'function') return null;
   return plugin.httpPost({
     url,
+    method,
     headers,
-    body: JSON.stringify(payload),
+    body: method === 'GET' ? '' : JSON.stringify(payload ?? {}),
   });
 }
 
